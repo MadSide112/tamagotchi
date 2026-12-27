@@ -1,0 +1,818 @@
+'use strict';
+var tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+var INIT = (tg && tg.initData) ? String(tg.initData) : '';
+var USER = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
+var BOT = '';
+var pet = null;
+
+var STAGE_NAMES = ['Яйцо 🥚', 'Малыш 🐣', 'Подросток 😼', 'Мудрец 🎓', 'Красавец ✨', 'Хулиган 😈'];
+let ACHV_PROG = {}, META, SHOP, SPECIES_META, NAME_MAX;
+let activeTab = 'home', busy = false, syncing = false, generation = 0;
+const CHEST_ACC = { crown:'👑 Корона', ring:'💍 Кольцо дружбы' };
+const art = name => ART[name];
+function escapeText(text) {
+  const span = document.createElement('span');
+  span.textContent = text;
+  return span.innerHTML;
+}
+function renderError(title, hint) {
+  $('notice').hidden = false;
+  $('notice').textContent = title + '. ' + hint + ' ';
+  const retry = document.createElement('button');
+  retry.textContent = 'Обновить';
+  retry.onclick = () => location.reload();
+  $('notice').append(retry);
+  $('app').hidden = true;
+}
+function showTab(name, group = 0) {
+  $('toast').classList.remove('show');
+  bubble('');
+  activeTab = name;
+  const view = $('view-' + name);
+  document.querySelectorAll('.tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.tab === name);
+    t.setAttribute('aria-pressed', String(t.dataset.tab === name));
+  });
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v === view));
+  view.querySelectorAll('.group').forEach((el,i) => el.hidden = i !== group);
+  view.querySelectorAll('[data-group]').forEach((el,i) => {
+    el.classList.toggle('active', i === group);
+    el.setAttribute('aria-pressed', String(i === group));
+  });
+  if (name === 'stats' && group === 2) loadTop();
+  stopExpTicker();
+  if (name === 'battle') {
+    if (group === 2) loadArenaTop();
+    if (group === 0) startExpTicker();
+  }
+  window.scrollTo(0,0);
+}
+function choose(title, choices) {
+  $('sheetTitle').textContent = title;
+  $('choices').replaceChildren();
+  for (const [label, detail, action] of choices) {
+    const btn = document.createElement('button');
+    btn.className = 'option';
+    btn.textContent = label;
+    const small = document.createElement('small');
+    small.textContent = detail;
+    btn.append(small);
+    btn.onclick = () => { $('sheet').close(); action(); };
+    $('choices').append(btn);
+  }
+  $('sheet').showModal();
+}
+function describe(it) {
+  const e = it.effects;
+  if (it.kind !== 'food') return it.kind === 'med' ? 'Лечит болезнь' : 'Аксессуар';
+  const gain = e.satiety + (pet.room.bowl || 0) * META.care.bowl;
+  return '+' + gain + ' сытости' + (e.mood ? ', +' + e.mood + ' радости' : '') +
+    (e.energy ? ', +' + e.energy + ' энергии' : '');
+}
+function foods() { return SHOP.filter(it => it.kind === 'food' && pet.inv[it.id]); }
+function feed() {
+  if (!pet.stage || !foods().length) return doAction('feed');
+  const options = foods().map(it => [it.title + ' ×' + pet.inv[it.id], describe(it), () => doAction('feed', it.id)]);
+  options.push(['В лавку','Купить еду',() => showTab('shop')]);
+  choose(pet.satiety >= 100 ? 'Уже сыт. Дать лакомство?' : 'Чем угостить?', options);
+}
+function careClock() {
+  if (!pet) return;
+  const p = pet, c = META.care, now = Math.floor(Date.now()/1000);
+  const left = key => Math.max(0, (p.cooldowns[key] || 0) + c[key + '_cd'] - now);
+  const clock = n => Math.floor(n/60) + ':' + String(n%60).padStart(2,'0');
+  const count = foods().reduce((sum,it) => sum + p.inv[it.id],0);
+  $('touch').disabled = !!left('pet');
+  $('touch').querySelector('span').textContent = left('pet') ? clock(left('pet')) : '';
+  $('btnFeed').disabled = !!p.stage && !count && !!left('scavenge');
+  $('subFeed').textContent = !p.stage ? 'Первое знакомство' : count ? 'В запасе · ' + count :
+    left('scavenge') ? 'Поиск ' + clock(left('scavenge')) : 'Найти еду';
+  $('btnClean').disabled = !!left('clean');
+  $('subClean').textContent = left('clean') ? 'Через ' + clock(left('clean')) : '+' + c.clean_coins + ' монеты';
+}
+function render(p) {
+  pet = p;
+  const egg = !p.stage, c = META.care, sm = speciesMeta(p.species);
+  $('petName').textContent = p.name;
+  for (const id of ['coinVal','shopCoins','chestsCoins']) $(id).textContent = p.coins;
+  for (const id of ['gemVal','chestsGems']) $(id).textContent = p.gems;
+  $('portrait').src = art(egg ? 'egg.png' : sm.img);
+  $('xpFill').style.width = (p.level >= META.max_level ? 100 : 100*p.xp/p.xp_need) + '%';
+  $('lvlText').textContent = egg ? 'Яйцо' : 'Ур. ' + p.level;
+  $('eggBox').hidden = !egg;
+  $('petWrap').hidden = $('touch').hidden = egg;
+  const sad = p.sick || p.satiety < 25 || p.mood < 25;
+  const sprite = sad ? sm.img.replace('.png', '_sad.png') : sm.img;
+  $('petBase').src = art(p.sleeping ? sm.sleep : sprite) || art(sm.img);
+  $('petWrap').classList.toggle('sleeping', p.sleeping);
+  $('zzz').classList.toggle('show', p.sleeping);
+  $('scene').src = art(p.sleeping ? 'night.png' : 'room.png');
+  renderAcc();
+  for (const [id,value] of Object.entries({vSat:p.satiety,vMood:p.mood,vEn:p.energy,vHyg:p.hygiene})) {
+    $(id).textContent = value + '%';
+    $(id).nextElementSibling.firstElementChild.style.width = value + '%';
+  }
+  $('hint').textContent = egg ? 'Нажми на яйцо, чтобы познакомиться' : p.sick ? 'Мне нездоровится. Нужна микстура.' :
+    p.auto_sleep ? 'Сплю до ' + c.night_end + ':00 по твоему времени' : p.sleeping ? 'Тихо… Набираюсь сил' :
+    p.satiety < 35 ? 'А что у нас на обед?' : p.energy < c.play_min ? 'Хочу немного поспать' :
+    p.hygiene < 40 ? 'Пора купаться!' : p.mood < 50 ? 'Поиграем вместе?' : 'Нажми на меня, чтобы погладить';
+  $('btnFeed').querySelector('b').textContent = egg ? 'Вылупить' : 'Покормить';
+  for (const id of ['btnClean','btnPlay','btnSleep']) $(id).hidden = egg;
+  $('btnFeed').style.gridColumn = egg ? '1 / -1' : '';
+  $('btnPlay').disabled = p.sleeping || p.energy < c.play_min;
+  $('subPlay').textContent = p.sleeping ? 'Питомец спит' : 'Радость ↑ · −' + c.play_cost + '⚡';
+  $('btnSleep').disabled = p.auto_sleep;
+  $('btnSleep').querySelector('b').textContent = p.auto_sleep ? 'Ночной сон' : p.sleeping ? 'Разбудить' : 'Уложить';
+  $('subSleep').textContent = p.auto_sleep ? 'До ' + c.night_end + ':00' : p.sleeping ? 'Пора вставать' : '+' + c.sleep_coins + ' монеты/ч';
+  careClock();
+  const done = p.quests.filter(q => q[2] >= q[1]).length;
+  $('questCount').textContent = done + '/' + p.quests.length;
+  $('updates').replaceChildren();
+  function news(label, fn) {
+    const btn = document.createElement('button');
+    btn.className = 'news'; btn.textContent = label; btn.onclick = fn;
+    $('updates').append(btn);
+  }
+  if (p.sick) news(p.inv.med ? 'Лечить · 1 микстура' : 'Купить лекарство в лавке', () => p.inv.med ? doAction('heal') : showTab('shop'));
+  if (p.pending_case) news('Открыть подарочный сундук', () => showTab('shop',2));
+  if (p.tree_pending) news('Собрать с дерева · ' + p.tree_pending + ' 🪙', () => doAction('collect_tree'));
+  if (p.battle) news('Продолжить бой', openBattleOverlay);
+  if (p.expedition) news(p.expedition.ends_at <= Date.now()/1000 ? 'Забрать добычу' : 'В пути · ' + p.expedition.title, () => showTab('battle'));
+  news(p.q_claimed ? 'Задания дня выполнены' : done === p.quests.length ? 'Забрать награду за задания' : 'Задания дня · ' + done + ' из ' + p.quests.length, () => showTab('games',1));
+  renderShop(); renderPets(); renderChests(); renderInv(); renderStats(); renderGames(p);
+  renderQuests(p); renderRoom(p); renderRoomItems(p); renderFrags(p); renderVisit(p);
+  renderProgress(p); renderAchv(p); renderBattle(p);
+}
+function $(id) { return document.getElementById(id); }
+function authed() { return !!INIT; }
+
+function toast(text, ms) {
+  var t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(t._h);
+  t._h = setTimeout(function() { t.classList.remove('show'); }, ms || 2600);
+}
+
+var bubbleTimer = null;
+function bubble(text, ms) {
+  var b = $('bubble');
+  if (!text) { b.classList.remove('show'); return; }
+  b.textContent = text;
+  b.classList.add('show');
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(function() { b.classList.remove('show'); }, ms || 4200);
+}
+
+function hap(kind) {
+  if (!tg || !tg.HapticFeedback) return;
+  try {
+    if (kind === 'success' || kind === 'error' || kind === 'warning') {
+      tg.HapticFeedback.notificationOccurred(kind);
+    } else {
+      tg.HapticFeedback.impactOccurred(kind || 'light');
+    }
+  } catch (e) {}
+}
+
+var ACC_ASSETS = { bow:'bow.png', scarf:'scarf.png', hat:'hat.png', crown:'crown.png', ring:'ring.png' };
+
+function renderAcc() {
+  var layer = $('accLayer');
+  layer.innerHTML = '';
+  if (!pet || !pet.worn) return;
+  var w = pet.worn;
+  var file = ACC_ASSETS[w];
+  if (!file) return;
+  var img = document.createElement('img');
+  img.className = 'accimg acc-' + w;
+  img.src = art(file);
+  img.alt = '';
+  layer.appendChild(img);
+}
+
+function renderShop() {
+  var list = $('shopList');
+  list.innerHTML = '';
+  SHOP.forEach(function(it) {
+    var row = document.createElement('div');
+    row.className = 'shoprow';
+    var owned = it.kind === 'accessory' && pet && pet.acc.indexOf(it.id) >= 0;
+    var worn = pet && pet.worn === it.id;
+    var icoHtml = it.ico ? '<img src="' + art(it.ico) + '" alt="">' : '👓';
+    row.innerHTML =
+      '<div class="sico">' + icoHtml + '</div>' +
+      '<div class="info"><div class="t">' + it.title.split(' ').slice(1).join(' ') + '</div>' +
+      '<div class="d">' + describe(it) + (owned ? ' · куплено' : '') + '</div></div>';
+    var btn = document.createElement('button');
+    btn.className = 'buy' + (owned ? ' wear' : '');
+    if (owned) {
+      btn.textContent = worn ? 'Снять' : 'Надеть';
+      btn.onclick = function() { doAction('wear', it.id); };
+    } else {
+      btn.textContent = it.price + '🪙';
+      btn.disabled = !pet || pet.coins < it.price;
+      btn.onclick = function() { doAction('buy', it.id); };
+    }
+    row.appendChild(btn);
+    list.appendChild(row);
+  });
+  // наряды из сундуков/визитов, которых нет в магазине (корона, кольцо дружбы)
+  if (pet) {
+    pet.acc.forEach(function(id) {
+      if (!CHEST_ACC[id] || SHOP.some(function(x) { return x.id === id; })) return;
+      var row = document.createElement('div');
+      row.className = 'shoprow';
+      var worn = pet.worn === id;
+      row.innerHTML =
+        '<div class="sico">' + '<img src="' + art(id + '.png') + '" alt="">' + '</div>' +
+        '<div class="info"><div class="t">' + CHEST_ACC[id].split(' ').slice(1).join(' ') + '</div>' +
+        '<div class="d">Аксессуар · получено</div></div>';
+      var btn = document.createElement('button');
+      btn.className = 'buy wear';
+      btn.textContent = worn ? 'Снять' : 'Надеть';
+      btn.onclick = function() { doAction('wear', id); };
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  }
+}
+
+function speciesMeta(id) {
+  for (var i = 0; i < SPECIES_META.length; i++)
+    if (SPECIES_META[i].id === id) return SPECIES_META[i];
+  return SPECIES_META[0];
+}
+
+function renderPets() {
+  var grid = $('petGrid');
+  grid.innerHTML = '';
+  var owned = pet ? (pet.pets || []) : [];
+  SPECIES_META.forEach(function(sp) {
+    var has = owned.indexOf(sp.id) >= 0;
+    if (!has && sp.where === 'promo') return;  // промо-питомцы скрыты, пока не получены
+    var card = document.createElement('div');
+    card.className = 'petcard' + (has ? '' : ' locked');
+    var img = document.createElement('img');
+    img.src = art(sp.img); img.alt = '';
+    img.loading = 'lazy'; img.decoding = 'async';
+    card.appendChild(img);
+    var nm = document.createElement('div');
+    nm.textContent = sp.title.split(' ').slice(1).join(' ');
+    card.appendChild(nm);
+    if (has) {
+      var active = pet.species === sp.id;
+      var btn = document.createElement('button');
+      btn.className = 'sel' + (active ? ' active' : '');
+      btn.textContent = active ? 'Активен' : 'Выбрать';
+      btn.disabled = active;
+      btn.onclick = function() { doAction('setpet', sp.id); };
+      card.appendChild(btn);
+    } else {
+      var lock = document.createElement('div');
+      lock.className = 'lock';
+      lock.textContent = sp.id === 'fox' || sp.id === 'panda' || sp.id === 'snow_leopard'
+        ? '🧩 осколки' : '🔒 из сундука';
+      card.appendChild(lock);
+    }
+    grid.appendChild(card);
+  });
+}
+
+function renderChests() {
+  var wrap = $('chestsList');
+  wrap.innerHTML = '';
+  META.cases.forEach(function(c) {
+    var box = document.createElement('div');
+    box.className = 'card';
+    box.style.padding = '12px';
+    var head = document.createElement('div');
+    head.className = 'chestrow';
+    head.innerHTML =
+      '<div class="info"><div class="ct">' + c.title + '</div>' +
+      '<div class="cd">' + c.desc + '</div></div>';
+    var btn = document.createElement('button');
+    btn.className = 'buy';
+    var gems = c.currency === 'gems';
+    var free = !!pet && pet.pending_case === c.id;  // сундук из ежедневной награды
+    btn.textContent = free ? '🎁 Открыть' : (c.price + (gems ? '💎' : '🪙'));
+    btn.disabled = !pet || (!free && (gems ? (pet.gems || 0) < c.price : pet.coins < c.price));
+    btn.onclick = function() {
+      const open = () => doAction('open_case', c.id);
+      if (free) open();
+      else choose(c.title, [['Открыть сундук', 'Списать ' + btn.textContent, open]]);
+    };
+    head.appendChild(btn);
+    box.appendChild(head);
+    var drops = document.createElement('div');
+    drops.className = 'drops';
+    drops.textContent = 'Возможно: ' + (c.drops || []).join(' · ');
+    box.appendChild(drops);
+    wrap.appendChild(box);
+  });
+}
+
+function renderInv() {
+  var names = { apple:'apple', fish:'fish', cake:'cake', med:'potion' };
+  var parts = [];
+  Object.keys(pet.inv).forEach(function(k) {
+    if (pet.inv[k] > 0 && names[k]) parts.push('<img src="' + art(names[k]+'.png') + '" alt="' + SHOP.find(it=>it.id===k).title + '"> ×' + pet.inv[k]);
+  });
+  $('invLine').innerHTML = parts.length ? parts.join('  ')
+    : 'пусто — покорми, и питомец найдёт еду сам 🌿';
+}
+
+function pluralRu(n, one, few, many) {
+  var m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+  return many;
+}
+
+function renderStats() {
+  if (!pet) return;
+  var now = Math.floor(Date.now() / 1000);
+  var days = Math.floor((now - pet.born) / 86400);
+  $('stName').textContent = pet.name;
+  $('stStage').textContent = STAGE_NAMES[pet.stage];
+  $('stAge').textContent = days === 0 ? 'меньше дня'
+    : (days + ' ' + pluralRu(days, 'день', 'дня', 'дней'));
+  $('stCare').textContent = pet.care_score;
+  $('stMiss').textContent = pet.care_miss;
+  $('stStreak').textContent = pet.streak + ' 🔥';
+  var wornItem = pet.worn ? SHOP.filter(function(x) { return x.id === pet.worn; })[0] : null;
+  if (!wornItem && pet.worn && CHEST_ACC[pet.worn]) wornItem = { title: CHEST_ACC[pet.worn] };
+  $('stWorn').textContent = wornItem ? wornItem.title : 'без наряда';
+}
+
+function localTz() {
+  // часы восточнее UTC (MSK = 3) — сервер считает локальный день пользователя по ним
+  return -new Date().getTimezoneOffset() / 60;
+}
+
+async function request(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, {...options, signal:controller.signal});
+    const body = await res.json();
+    return {status:res.status, ok:res.ok, body};
+  }
+  finally { clearTimeout(timeout); }
+}
+function apiState() {
+  return request('/api/state?initData=' + encodeURIComponent(INIT) + '&tz=' + localTz());
+}
+
+function apiAction(action, arg) {
+  return request('/api/pet', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: INIT, action: action, arg: arg || '', tz: localTz() })
+  });
+}
+
+function handleAuthOrMissing(res) {
+  if (res.status === 404) { renderError('Питомец не найден', 'Отправь боту /start 🐣'); return true; }
+  if (res.status === 401) { renderError('Открой мини-апп через бота', 'Нажми кнопку «🐣 Питомец» в чате'); return true; }
+  return false;
+}
+
+
+async function doAction(action, arg, after) {
+  if (!pet || busy) return;
+  const previous = pet.rev;
+  busy = true;
+  generation++;
+  $('app').setAttribute('aria-busy','true');
+  try {
+    const res = await apiAction(action, arg);
+    if (handleAuthOrMissing(res)) return;
+    if (!res.ok) throw Error(res.status);
+    const data = res.body;
+    if (!data.state) throw Error('Missing state');
+    render(data.state);
+    if (after) after({...data, previous});
+    else if (data.message) {
+      if (activeTab === 'home') bubble(data.message);
+      else toast(data.message);
+    }
+    if (data.state.rev > previous) hap('light');
+    if (data.daily) showDaily(data.daily);
+  } catch (err) {
+    console.error(err);
+    toast('Не удалось подтвердить действие. Обновляем данные…');
+    setTimeout(sync, 500);
+  } finally {
+    busy = false;
+    $('app').removeAttribute('aria-busy');
+  }
+}
+function loadTop() {
+  request('/api/top?initData=' + encodeURIComponent(INIT)).then(function(r) { return r.body; })
+    .then(function(res) {
+      var box = $('topList');
+      var rows = res.rows || [];
+      if (!rows.length) { box.textContent = 'Питомцев ещё нет — позови друзей!'; return; }
+      var medals = ['🥇', '🥈', '🥉'];
+      box.innerHTML = '';
+      box.classList.remove('muted');
+      rows.forEach(function(row, i) {
+        var div = document.createElement('div');
+        div.className = 'toprow';
+        div.innerHTML =
+          '<span class="medal">' + (medals[i] || (i + 1) + '.') + '</span>' +
+          '<span class="nm">' + escapeText(row.name) + '</span>' +
+          '<span class="stg">' + STAGE_NAMES[Math.min(row.stage || 0, 5)] + '</span>' +
+          '<span class="pts">' + row.care_score + ptsWord(row.care_score) + '</span>';
+        box.appendChild(div);
+      });
+    }).catch(function() { $('topList').textContent = 'Нет связи 😿'; });
+}
+
+function ptsWord(n) {
+  var m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return ' очко';
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return ' очка';
+  return ' очков';
+}
+
+function initFriends() {
+  if (!USER.id) return;
+  var code = 'ref_' + USER.id;
+  var link = 'https://t.me/' + BOT + '?start=' + code;
+  $('refCode').textContent = code;
+  $('refLink').textContent = link;
+  $('copyBtn').onclick = function() {
+    var done = function() {
+      $('copyBtn').textContent = '✅ Скопировано!';
+      setTimeout(function() {
+        $('copyBtn').textContent = '📋 Скопировать ссылку-приглашение';
+      }, 2000);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(done).catch(() => toast('Скопируй ссылку ниже вручную'));
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = link;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  };
+  $('promoBtn').onclick = submitPromo;
+  $('promoInput').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') submitPromo();
+  });
+}
+
+function submitPromo() {
+  var input = $('promoInput');
+  var code = (input.value || '').trim();
+  if (!code) { toast('Введи промокод 🎟'); return; }
+  doAction('promo', code);
+  input.value = '';
+}
+
+/* ==================== РЕНЕЙМ ==================== */
+
+
+function openRename() {
+  if (!pet) return;
+  $('rnInput').value = pet.name || '';
+  $('renameModal').classList.add('open');
+  updateRenameUi();
+  setTimeout(function() { $('rnInput').focus(); $('rnInput').select(); }, 50);
+}
+
+/* «Сохранить» подсвечена только при реально изменённом имени;
+   ошибка — когда ввод упёрся в лимит длины */
+function updateRenameUi() {
+  var raw = $('rnInput').value || '';
+  var name = raw.trim().replace(/\s+/g, ' ');
+  var changed = !!name && !!pet && name !== pet.name;
+  $('rnSave').disabled = !changed;
+  $('rnSave').classList.toggle('changed', changed);
+  $('rnErr').hidden = raw.length < NAME_MAX;
+}
+
+function closeRename() {
+  $('renameModal').classList.remove('open');
+}
+
+function submitRename() {
+  var name = ($('rnInput').value || '').trim().replace(/\s+/g, ' ');
+  if (!name) { toast('Имя не может быть пустым 🙃'); return; }
+  if (name.length > NAME_MAX) { toast('Имя длиннее ' + NAME_MAX + ' символов 🤏'); return; }
+  closeRename();
+  if (pet && name === pet.name) return;
+  doAction('rename', name);
+}
+
+function questMeta(id) {
+  return (META.quests_pool || []).filter(function(q) { return q.id === id; })[0] ||
+    { id: id, title: id, reward: 0 };
+}
+
+function renderQuests(p) {
+  var box = $('questList');
+  box.innerHTML = '';
+  var qs = p.quests || [];
+  var total = 0, all = qs.length > 0;
+  qs.forEach(function(q) {
+    var m = questMeta(q[0]);
+    var done = q[2] >= q[1];
+    if (!done) all = false;
+    total += m.reward || 0;
+    var row = document.createElement('div');
+    row.className = 'qrow';
+    row.innerHTML =
+      '<div class="qt"><span>' + (done ? '✅ ' : '◻️ ') + m.title + '</span>' +
+      '<span class="qr">+' + m.reward + '🪙</span></div>' +
+      '<div class="qbar"><div class="qfill' + (done ? ' done' : '') + '" style="width:' +
+      Math.min(100, Math.round(q[2] / q[1] * 100)) + '%"></div></div>' +
+      '<div class="qmeta">' + Math.min(q[2], q[1]) + ' из ' + q[1] + '</div>';
+    box.appendChild(row);
+  });
+  if (!qs.length) box.innerHTML = '<div class="muted">Квесты появятся чуть позже 🌙</div>';
+  var btn = $('questClaim');
+  btn.disabled = !all || !!p.q_claimed;
+  btn.textContent = p.q_claimed ? 'Награда за день получена ✅'
+    : all ? ('Забрать ' + (total + META.quest_bonus) + '🪙 · все 3 + бонус')
+    : 'Бонус за все задания · +' + META.quest_bonus + '🪙';
+}
+
+function renderRoom(p) {
+  var box = $('roomList');
+  box.innerHTML = '';
+  var room = p.room || {};
+  (META.room || []).forEach(function(r) {
+    var lvl = room[r.id] || 0;
+    var maxed = lvl >= (r.prices || []).length;
+    var row = document.createElement('div');
+    row.className = 'shoprow';
+    // картинка текущего уровня; на нуле — превью 1-го уровня приглушённая
+    var show = Math.max(1, Math.min(lvl, (r.prices || []).length));
+    row.innerHTML =
+      '<div class="sico' + (lvl ? '' : ' locked') +
+      '"><img class="sico-img" src="' + art('room/' + r.id + '_' + show + '.png') + '" alt=""></div>' +
+      '<div class="info"><div class="t">' + r.title + ' · ур. ' + lvl + '</div>' +
+      '<div class="d">' + r.desc + '</div></div>';
+    var btn = document.createElement('button');
+    btn.className = 'buy';
+    if (maxed) {
+      btn.textContent = 'MAX';
+      btn.disabled = true;
+    } else {
+      var price = r.prices[lvl];
+      btn.textContent = price + '🪙';
+      btn.disabled = p.coins < price;
+      btn.onclick = function() { doAction('buy', r.id); };
+    }
+    row.appendChild(btn);
+    box.appendChild(row);
+  });
+  var pend = Math.round(p.tree_pending || 0);
+  var tb = $('treeBtn');
+  tb.hidden = !(room.tree > 0);
+  tb.disabled = pend < 1;
+  tb.textContent = pend >= 1 ? ('🌳 Трясти дерево · +' + pend + '🪙')
+                             : '🌳 Дерево копит монеты…';
+}
+
+var ROOM_MAX_LVL = { bowl: 3, bed: 3, zone: 3, tree: 2 };
+
+// оверлеи улучшений на картинке комнаты (домашний экран)
+function renderRoomItems(p) {
+  var box = $('roomItems');
+  if (!box) return;
+  var room = p.room || {};
+  var html = '';
+  ['bowl', 'zone', 'tree', 'bed'].forEach(function(id) {
+    var lvl = room[id] || 0;
+    if (lvl > 0) {
+      html += '<img class="ritem r-' + id + '" src="' + art('room/' + id + '_' + Math.min(lvl, ROOM_MAX_LVL[id]) + '.png') + '" alt="">';
+    }
+  });
+  box.innerHTML = html;
+}
+
+
+function renderFrags(p) {
+  var box = $('fragsList');
+  box.innerHTML = '';
+  var frags = p.frags || {};
+  var any = false;
+  Object.keys(META.frag_need).forEach(function(id) {
+    var have = frags[id] || 0;
+    var owned = (p.pets || []).indexOf(id) >= 0;
+    if (have > 0 && !owned) any = true;
+    var sm = speciesMeta(id);
+    var row = document.createElement('div');
+    row.className = 'qrow';
+    row.innerHTML =
+      '<div class="qt"><span>' + sm.title + '</span>' +
+      '<span class="qr">' + (owned ? '✅ в коллекции' : have + '/' + META.frag_need[id] + ' 🧩') + '</span></div>' +
+      '<div class="qbar"><div class="qfill' + (owned ? ' done' : '') + '" style="width:' +
+      (owned ? 100 : Math.min(100, Math.round(have / META.frag_need[id] * 100))) + '%"></div></div>';
+    box.appendChild(row);
+  });
+  $('fragsHint').textContent = any
+    ? 'Собери все осколки вида — питомец сам присоединится к коллекции!'
+    : 'Осколки 🧩 выпадают из 💎 Мифического сундука. Повторные питомцы превращаются в 150🪙.';
+}
+
+function renderVisit(p) {
+  var fr = (META.friend || [])[0] || { need: 10, title: '💍 Кольцо дружбы' };
+  var pts = p.friend_pts || 0;
+  var owned = (p.acc || []).indexOf('ring') >= 0;
+  $('friendPts').textContent = pts;
+  $('friendBar').style.width = (owned ? 100
+    : Math.min(100, Math.round(pts / fr.need * 100))) + '%';
+  $('friendLabel').textContent = owned ? 'Кольцо получено — надень его в магазине! ✅'
+    : (pts + '/' + fr.need + ' очков дружбы → ' + fr.title);
+}
+
+function renderProgress(p) {
+  var maxL = META.max_level || 30;
+  $('prLevel').textContent = 'Уровень ' + p.level + ' из ' + maxL;
+  $('prFill').style.width = (p.level >= maxL ? 100
+    : Math.min(100, Math.round((p.xp || 0) / (p.xp_need || 1) * 100))) + '%';
+  $('prXp').textContent = p.level >= maxL
+    ? 'XP максимален — пора в Зал Славы 🏛'
+    : ((p.xp || 0) + ' / ' + (p.xp_need || 1) + ' XP до уровня ' + (p.level + 1));
+  $('prGen').textContent = 'Поколение ' + p.gen +
+    (p.gen > 1 ? ' · +' + ((p.gen - 1) * 10) + '% XP навсегда' : ' · первое');
+  var cls = (META.classes || []).filter(function(x) { return x.id === p.cls; })[0];
+  $('prClass').textContent = cls ? cls.title : 'пока без класса';
+  $('prClassDesc').textContent = cls ? cls.desc
+    : ('Класс определится, когда питомец вырастет');
+  var nowS = Math.floor(Date.now() / 1000);
+  var boostEl = $('prBoost');
+  if (p.boost_until && p.boost_until > nowS) {
+    boostEl.hidden = false;
+    boostEl.textContent = '🎁 Бустер XP активен · ещё ' +
+      Math.ceil((p.boost_until - nowS) / 60) + ' мин';
+  } else {
+    boostEl.hidden = true;
+  }
+
+  var box = $('hallList');
+  box.innerHTML = '';
+  var hall = p.hall || [];
+  if (!hall.length) {
+    box.innerHTML = '<div class="muted">Пока пусто. Взрослый питомец 30 уровня станет первой легендой 🏛</div>';
+  } else {
+    hall.slice().reverse().forEach(function(h) {
+      var sm = speciesMeta(h[0]);
+      var hc = (META.classes || []).filter(function(x) { return x.id === h[1]; })[0];
+      var row = document.createElement('div');
+      row.className = 'strow';
+      row.innerHTML = '<span>' + sm.title + (hc ? ' · ' + hc.title : '') + '</span>' +
+        '<span class="v">поколение ' + h[2] + '</span>';
+      box.appendChild(row);
+    });
+  }
+  var btn = $('prestigeBtn');
+  var ready = p.stage >= 3 && p.level >= maxL;
+  btn.disabled = !ready;
+  btn.textContent = ready ? '🏛 Отправить в Зал Славы · новое яйцо +10% XP'
+    : (p.stage < 3 ? 'Нужен взрослый питомец'
+                   : ('Нужен ' + maxL + '-й уровень (сейчас ' + p.level + ')'));
+}
+
+function renderAchv(p) {
+  var box = $('achvList');
+  box.innerHTML = '';
+  var got = p.achv || [];
+  (META.achv || []).forEach(function(a) {
+    var done = got.indexOf(a.id) >= 0;
+    var pr = ACHV_PROG[a.id] || [0, 1];
+    var pct = done ? 100 : Math.min(100, Math.round((pr[0] || 0) / (pr[1] || 1) * 100));
+    var row = document.createElement('div');
+    row.className = 'qrow';
+    row.innerHTML =
+      '<div class="qt"><span>' + (done ? '🏅 ' : '🔒 ') + a.title +
+      (a.title_reward ? ' · <b>' + a.title_reward + '</b>' : '') + '</span>' +
+      '<span class="qr">+' + a.gems + '💎</span></div>' +
+      '<div class="qbar"><div class="qfill' + (done ? ' done' : '') + '" style="width:' +
+      pct + '%"></div></div>' +
+      '<div class="qmeta">' + (done ? 'получено' : (Math.min(pr[0], pr[1]) + '/' + pr[1])) +
+      ' · ' + a.desc + '</div>';
+    box.appendChild(row);
+  });
+}
+
+function submitVisit() {
+  var input = $('visitInput');
+  var v = input.value.trim().replace(/^ref_/i, '');
+  if (!/^\d{3,}$/.test(v)) { toast('ID друга — число из его ref-кода (ref_123 → 123)'); return; }
+  doAction('visit', v);
+  input.value = '';
+}
+
+function initProgress() {
+  $('questClaim').onclick = function() { doAction('quest_claim'); };
+  $('treeBtn').onclick = function() { doAction('collect_tree'); };
+  $('visitBtn').onclick = submitVisit;
+  $('visitInput').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') submitVisit();
+  });
+  $('prestigeBtn').onclick = () => choose('Отправить питомца в Зал Славы навсегда?', [
+    ['Начать новое поколение', 'Новое яйцо и +10% опыта', () => doAction('prestige')]
+  ]);
+}
+var dailyShownKey = null;   // одна попап-сессия на награду: не показывать повторно
+
+function showDaily(daily) {
+  if (!daily || !(META.daily_rewards || []).length) return;
+  var key = daily.cycle_day + ':' + (pet ? pet.streak : 0);
+  if ($('dailyModal').classList.contains('open') || dailyShownKey === key) return;
+  dailyShownKey = key;
+  var grid = $('dailyGrid');
+  grid.innerHTML = '';
+  META.daily_rewards.forEach(function(r, i) {
+    var day = i + 1;
+    var cell = document.createElement('div');
+    cell.className = 'dcell';
+    if (day === daily.cycle_day) cell.className += ' today';
+    else if (day < daily.cycle_day) cell.className += ' done';
+    if (day === 7) cell.className += ' wide';
+    cell.innerHTML = '<div class="dday">День ' + day + '</div><div class="drw">' +
+      r.label + '</div>';
+    grid.appendChild(cell);
+  });
+  $('dailyStreak').textContent = '🔥 Дней подряд · ' + (pet ? pet.streak : 1) +
+    ' · день ' + daily.cycle_day + ' из ' + META.daily_rewards.length;
+  $('dailyModal').classList.add('open');
+}
+
+function closeDaily() { $('dailyModal').classList.remove('open'); }
+
+
+async function sync() {
+  if (syncing || busy || document.hidden || G || $('sheet').open) return;
+  const version = generation;
+  syncing = true;
+  try {
+    const res = await apiState();
+    if (handleAuthOrMissing(res)) return;
+    if (!res.ok) throw Error(res.status);
+    const data = res.body;
+    if (version !== generation) {
+      if (data.daily) showDaily(data.daily);
+      return;
+    }
+    const initial = !pet;
+    META = data.meta;
+    NAME_MAX = META.care.name_limit;
+    $('rnInput').maxLength = NAME_MAX;
+    $('rnInput').placeholder = 'До ' + NAME_MAX + ' символов';
+    $('rnErr').textContent = 'Максимум ' + NAME_MAX + ' символов';
+    SPECIES_META = META.species;
+    SHOP = META.shop.map(it => ({...it, ico:(it.id === 'med' ? 'potion' : it.id) + '.png'}));
+    ACHV_PROG = data.achv_progress || {};
+    BOT = data.bot;
+    render(data.pet);
+    if (initial) {
+      initFriends(); initProgress(); showTab('home');
+      $('app').hidden = false; $('notice').hidden = true;
+    }
+    if (data.daily) showDaily(data.daily);
+  } catch (err) {
+    console.error(err);
+    if ($('app').hidden) renderError('Не удалось загрузить комнату','Проверь соединение');
+    else toast('Нет связи. Повторим обновление позже.');
+  } finally { syncing = false; }
+}
+function boot() {
+  if (!authed()) return renderError('Нет данных Telegram','Открой игру через меню бота');
+  document.querySelectorAll('[data-icon]').forEach(img => img.src = art(img.dataset.icon + '.png'));
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor('#f6f3ff'); tg.setBackgroundColor('#f6f3ff'); } catch (_) {}
+  document.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => showTab(t.dataset.tab));
+  document.querySelectorAll('[data-group]').forEach(t => t.onclick = () => showTab(activeTab, +t.dataset.group));
+  $('btnRename').onclick = openRename;
+  $('rnCancel').onclick = closeRename;
+  $('rnSave').onclick = submitRename;
+  $('rnInput').oninput = updateRenameUi;
+  $('rnInput').onkeydown = e => {
+    if (e.key === 'Enter') submitRename();
+    if (e.key === 'Escape') closeRename();
+  };
+  $('cancel').onclick = () => $('sheet').close();
+  $('dailyClaim').onclick = closeDaily;
+  $('avatar').onclick = () => showTab('shop',3);
+  $('wallet').onclick = () => showTab('shop');
+  $('quickQuest').onclick = () => showTab('games',1);
+  $('btnFeed').onclick = $('eggBox').onclick = feed;
+  $('petWrap').onclick = () => $('touch').disabled ? bubble('Ещё немного…') : $('touch').click();
+  for (const [id,action] of Object.entries({btnClean:'clean', btnSleep:'sleep', btnPlay:'play', touch:'pet'})) {
+    $(id).onclick = () => doAction(action);
+  }
+  document.addEventListener('visibilitychange', sync);
+  setInterval(careClock,1000);
+  setInterval(sync,30000);
+  sync();
+}

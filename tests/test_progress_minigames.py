@@ -329,9 +329,13 @@ class TestMinigameEnd(unittest.TestCase):
         st = baby()
         st.mg_day = day_of(T0)
         st.mg_games = MG_GAMES_DAILY_CAP
-        st, msg, changed = self.end_game(st, 'catch', 100, t_end=T0 + 30)
+        st, msg, changed = engine.apply(st, 'game_start', 'catch', T0)
         self.assertFalse(changed)
+        self.assertNotIn('gs_catch', st.cooldowns)
         self.assertIn('лимит игр', msg)
+        # A second device may have used the last round while this one was running.
+        st.cooldowns['gs_catch'] = T0
+        self.assertFalse(engine.apply(st, 'game_end', 'catch:100:30', T0 + 30)[2])
 
     def test_warrior_coin_bonus(self):
         st = baby()

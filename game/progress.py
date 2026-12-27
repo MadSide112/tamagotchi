@@ -12,6 +12,7 @@ import time
 from typing import List, Optional, Tuple
 
 from game.balance import (
+    ARENA_MIN_LEVEL,
     BOOST_XP_MULT,
     CLASS_MIN_STAT,
     CLASS_XP_MULT_MAGE,
@@ -31,6 +32,7 @@ from game.state import PetState
 
 # боевые квесты (Подземелье / Арена / Экспедиции)
 QUEST_POOL = QUEST_POOL + (
+    {'id': 'play2', 'act': 'play', 'need': 2, 'reward': 15, 'title': 'Поиграть дома 2 раза'},
     {'id': 'fight3', 'act': 'battle_start', 'need': 3, 'reward': 20, 'title': 'Провести 3 боя'},
     {'id': 'arena1', 'act': 'arena_fight', 'need': 1, 'reward': 20, 'title': 'Бой на арене'},
     {'id': 'exp1', 'act': 'expedition_start', 'need': 1, 'reward': 15, 'title': 'Отправить в экспедицию'},
@@ -84,9 +86,17 @@ def ensure_quests(st: PetState, now: int) -> None:
     """Fill today's quest list. Deterministic per (born, day): the same user
     gets the same quests all day, without storing RNG state."""
     day = day_of(now)
+    # Avoid forcing illness or a match with a potentially absent opponent.
+    pool = {q['id']: q for q in QUEST_POOL if q['id'] not in ('heal1', 'arena1')}
     if st.q_day == day and st.quests:
+        # Preserve earned progress when updating a save made by the old version.
+        used = {q[0] for q in st.quests}
+        for q in st.quests:
+            if q[2] < q[1] and (q[0] == 'heal1' or (q[0] == 'arena1' and st.lv < ARENA_MIN_LEVEL)):
+                new = next(k for k in ('play2', 'pet5', 'feed3', 'clean2') if k not in used)
+                used.add(new)
+                q[:] = [new, pool[new]['need'], 0]
         return
-    pool = {q['id']: q for q in QUEST_POOL}
     seed = '%s:%s' % (st.born, day)
     ids = random.Random(seed).sample(sorted(pool), min(QUESTS_PER_DAY, len(pool)))
     st.quests = [[qid, pool[qid]['need'], 0] for qid in ids]
@@ -184,6 +194,8 @@ def prestige(st: PetState, now: int) -> Tuple[PetState, str, bool]:
         return st, 'В Зал Славы попадает только взрослый питомец', False
     if st.lv < MAX_LEVEL:
         return st, 'Сначала дорастите до уровня %d (сейчас %d)' % (MAX_LEVEL, st.lv), False
+    if st.bt or st.ex:
+        return st, 'Сначала закончи бой или забери награду экспедиции', False
     st.hall.append([st.species, st.cls, st.gen])
     del st.hall[:-10]
     st.gen += 1
@@ -194,7 +206,10 @@ def prestige(st: PetState, now: int) -> Tuple[PetState, str, bool]:
     st.xp = 0
     st.satiety = st.mood = st.energy = 60.0
     st.hygiene = 80.0
-    st.sleeping = False
+    st.sleeping = st.auto_sleep = False
+    for key in list(st.cooldowns):
+        if key.startswith('gs_') or key in ('clean', 'scavenge'):
+            del st.cooldowns[key]
     st.sick = False
     st.sick_since = 0
     st.care_score = 0

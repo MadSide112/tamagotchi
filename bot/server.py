@@ -29,7 +29,7 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from bot.security import validate_init_data
-from game import engine
+from game import balance, engine
 from game import progress
 from game.arena import pick_opponents
 from game.balance import (
@@ -49,7 +49,6 @@ from game.balance import (
     FRIEND_ACC,
     MAX_LEVEL,
     MG_ENERGY_COST,
-    QUEST_POOL,
     SPECIES_ELEMENT,
 )
 from game.cases import ui_meta as cases_ui_meta
@@ -112,6 +111,25 @@ def _wants_gzip(accept: str) -> bool:
     return False
 
 
+def care_meta() -> dict:
+    return {
+        'pet_cd': balance.PET_COOLDOWN_SECONDS,
+        'clean_cd': balance.CLEAN_COOLDOWN_SECONDS,
+        'scavenge_cd': balance.SCAVENGE_COOLDOWN_SECONDS,
+        'clean_coins': balance.CLEAN_COINS,
+        'bowl': balance.BOWL_SATIETY_PER_LEVEL,
+        'play_min': balance.PLAY_MIN_ENERGY,
+        'play_cost': balance.PLAY_ENERGY_COST,
+        'sleep_coins': balance.SLEEP_COINS_PER_HOUR,
+        'night_end': balance.NIGHT_END_HOUR,
+        'game_cap': balance.MG_GAMES_DAILY_CAP,
+        'coin_cap': balance.MG_DAILY_COIN_CAP,
+        'gem_cap': balance.MG_GEMS_DAILY_CAP,
+        'round_min': balance.MG_MIN_SECONDS,
+        'name_limit': balance.NAME_MAX_LEN,
+    }
+
+
 def build_web_app(app, bot_token: str, webapp_html: str,
                   assets_dir: Optional[Path] = None) -> web.Application:
     routes = web.RouteTableDef()
@@ -119,6 +137,12 @@ def build_web_app(app, bot_token: str, webapp_html: str,
     # Страница фиксирована на время жизни сервера: считаем ETag и gzip один раз.
     # no-cache заставляет вебвью переспрашивать (304 без тела) — критично
     # при медленном туннеле, где передача 40 КБ занимает до десятков секунд.
+    # Keep a single gzipped response and invalidate its ETag on any UI change.
+    ui_dir = Path(__file__).resolve().parents[1] / 'webapp'
+    for filename in ('style.css', 'art.json', 'app.js', 'games.js', 'battle.js'):
+        marker = '/* @bundle:%s */' % filename
+        if marker in webapp_html:
+            webapp_html = webapp_html.replace(marker, (ui_dir / filename).read_text(encoding='utf-8'))
     page_raw = webapp_html.encode('utf-8')
     page_etag = '"%s"' % hashlib.sha1(page_raw).hexdigest()
     page_gzip = gzip.compress(page_raw, compresslevel=9)
@@ -214,6 +238,11 @@ def build_web_app(app, bot_token: str, webapp_html: str,
                                   'achv_progress': achv_progress,
                                   'daily': daily,
                                   'meta': {'battle': battle_meta,
+                                           'shop': [dict(item, id=key, effects=balance.FOOD_EFFECTS.get(key, {}))
+                                                    for key, item in balance.SHOP.items()],
+                                           'care': care_meta(),
+                                           'frag_need': balance.FRAG_NEED,
+                                           'quest_bonus': balance.QUEST_ALL_BONUS,
                                            'species': species_meta,
                                            'cases': cases_ui_meta(),
                                            'games': games_meta(),
@@ -226,7 +255,7 @@ def build_web_app(app, bot_token: str, webapp_html: str,
                                            'quests_pool': [
                                                {'id': q['id'], 'title': q['title'],
                                                 'reward': q['reward']}
-                                               for q in QUEST_POOL],
+                                               for q in progress.QUEST_POOL],
                                            'achv': progress.achv_meta(),
                                            'friend': [
                                                {'id': fid, 'title': f['title'],

@@ -27,7 +27,6 @@ from game.balance import (
     MG_ENERGY_COST,
     NAME_MAX_LEN,
     QUEST_ALL_BONUS,
-    QUEST_POOL,
     REF_BONUS,
     SICK_NOTIFY_EVERY_SECONDS,
     SHOP,
@@ -176,9 +175,9 @@ class App:
             elif cmd == 'shop':
                 await self._shop(user_id, chat_id)
             elif cmd == 'buy':
-                await self._buy(user_id, chat_id, args.strip().lower())
+                await self._run_action(user_id, chat_id, 'buy', args.strip().lower())
             elif cmd == 'wear':
-                await self._wear(user_id, chat_id, args.strip().lower())
+                await self._run_action(user_id, chat_id, 'wear', args.strip().lower())
             elif cmd == 'top':
                 await self._top(chat_id)
             elif cmd == 'ref':
@@ -227,7 +226,7 @@ class App:
             now = int(time.time())
             st = PetState.from_json(row['state'])
             engine.tick(st, now, st.tz_offset)
-            reward = engine.update_streak(st, now)
+            reward = engine.update_streak(st, now, st.tz_offset)
             st, message, changed = engine.apply(st, action, arg, now)
             if changed:
                 st.rev += 1
@@ -293,6 +292,7 @@ class App:
                     if await self.db.promo_uses(arg) >= pdata['max_uses']:
                         return st.web_dict(), 'Лимит активаций этого промокода исчерпан.', reward
             st, message, changed = engine.apply(st, action, arg, now)
+            round_started = action == 'game_start' and changed
             if changed:
                 st.rev += 1
                 if action == 'promo':
@@ -310,7 +310,10 @@ class App:
                     log.warning('editMessageWidgetData failed: %s', err.description)
             await self.db.save_pet(user_id, row['chat_id'], row['message_id'],
                                    st.to_json(), row['warn_ts'], row['sick_warn'], now)
-            return st.web_dict(), message, reward
+            state = st.web_dict()
+            if action == 'game_start':
+                state['round_started'] = round_started
+            return state, message, reward
 
     # --- /start flow --------------------------------------------------------
 
@@ -445,7 +448,7 @@ class App:
             if st is None:
                 await self.api.send_message(chat_id, 'Сначала заведи питомца: /start 🐣')
                 return
-            lines = ['🛒 Магазин — баланс: %d🪙' % int(round(st.coins)), '']
+            lines = ['🛒 Магазин — баланс: %d🪙' % int(st.coins), '']
             for item_id, item in SHOP.items():
                 owned = ''
                 if item['kind'] == 'accessory' and item_id in st.acc:
@@ -456,72 +459,6 @@ class App:
             inv = ', '.join('%s×%d' % (SHOP[i]['title'], q) for i, q in st.inv.items() if q > 0)
             lines.append('Инвентарь: %s' % (inv or 'пусто — /feed ищет еду сам'))
             await self.api.send_message(chat_id, '\n'.join(lines))
-
-    async def _buy(self, user_id: int, chat_id: int, item_id: str) -> None:
-        if item_id not in SHOP:
-            await self.api.send_message(chat_id, 'Нет такого товара. Смотри /shop')
-            return
-        item = SHOP[item_id]
-        async with self._lock(user_id):
-            row = await self.db.get_pet(user_id)
-            if row is None:
-                await self.api.send_message(chat_id, 'Сначала заведи питомца: /start 🐣')
-                return
-            now = int(time.time())
-            st = PetState.from_json(row['state'])
-            if st.coins < item['price']:
-                await self.api.send_message(
-                    chat_id, 'Не хватает монет: нужно %d🪙, у тебя %d🪙. '
-                             'Спи побольше — во сне питомец зарабатывает!' %
-                             (item['price'], int(round(st.coins))))
-                return
-            st.coins -= item['price']
-            if item['kind'] == 'accessory':
-                if item_id in st.acc:
-                    await self.api.send_message(chat_id, 'Этот аксессуар уже куплен — /wear %s' % item_id)
-                    return
-                st.acc.append(item_id)
-                reply = '%s куплен! Надеть: /wear %s' % (item['title'], item_id)
-            else:
-                st.inv[item_id] = st.inv.get(item_id, 0) + 1
-                reply = '%s в инвентаре: ×%d' % (item['title'], st.inv[item_id])
-            st.rev += 1
-            if row['message_id']:
-                try:
-                    await self.api.edit_widget_data(chat_id, row['message_id'], st.to_json())
-                except ApiError as err:
-                    log.warning('editMessageWidgetData failed: %s', err.description)
-            await self.db.save_pet(user_id, chat_id, row['message_id'], st.to_json(),
-                                   row['warn_ts'], row['sick_warn'], now)
-            await self.api.send_message(chat_id, '✅ %s (−%d🪙)' % (reply, item['price']))
-
-    async def _wear(self, user_id: int, chat_id: int, item_id: str) -> None:
-        async with self._lock(user_id):
-            row = await self.db.get_pet(user_id)
-            if row is None:
-                await self.api.send_message(chat_id, 'Сначала заведи питомца: /start 🐣')
-                return
-            st = PetState.from_json(row['state'])
-            now = int(time.time())
-            if item_id == 'off':
-                st.worn = ''
-                reply = 'Снял всё нарядное'
-            elif item_id in st.acc:
-                st.worn = '' if st.worn == item_id else item_id
-                reply = ('Снял %s' % SHOP[item_id]['title']) if not st.worn \
-                    else ('Надел %s' % SHOP[item_id]['title'])
-            else:
-                await self.api.send_message(chat_id, 'Сначала купи: /buy %s' % item_id)
-                return
-            st.rev += 1
-            if row['message_id']:
-                try:
-                    await self.api.edit_widget_data(chat_id, row['message_id'], st.to_json())
-                except ApiError as err:
-                    log.warning('editMessageWidgetData failed: %s', err.description)
-            await self.db.save_pet(user_id, chat_id, row['message_id'], st.to_json(),
-                                   row['warn_ts'], row['sick_warn'], now)
-            await self.api.send_message(chat_id, '✅ %s' % reply)
 
     async def _quests(self, user_id: int, chat_id: int) -> None:
         async with self._lock(user_id):
@@ -534,7 +471,7 @@ class App:
             progress.ensure_quests(st, now)
             lines = ['📋 Квесты дня:']
             for qid, need, prog in st.quests:
-                meta = next((q for q in QUEST_POOL if q['id'] == qid), None)
+                meta = next((q for q in progress.QUEST_POOL if q['id'] == qid), None)
                 title = meta['title'] if meta else qid
                 reward = meta['reward'] if meta else 10
                 done = prog >= need
@@ -609,6 +546,7 @@ class App:
             return st, 'Соперник ещё в яйце 🥚'
         st, message, changed = arena.fight(st, opp_uid, arena.snapshot_of(opp_st), now)
         if changed:
+            progress.ensure_quests(st, now)
             progress.on_action(st, 'arena_fight')
             for line in progress.check_achievements(st):
                 message = (message + '\n' if message else '') + line
@@ -676,7 +614,7 @@ class App:
                 '%sБолезнь: %s' % ('🤒 ' if st.sick else '',
                                    'да — /heal' if st.sick else 'нет'),
                 '🪙 %d · уход %d · промахи %d · 🔥 стрик %d' % (
-                    int(round(st.coins)), st.care_score, st.care_miss, st.streak),
+                    int(st.coins), st.care_score, st.care_miss, st.streak),
                 'Спит: %s' % ('да 😴' if st.sleeping else 'нет'),
             ]))
 
@@ -711,7 +649,7 @@ class App:
             now = int(time.time())
             st = PetState.from_json(row['state'])
             events = engine.tick(st, now, st.tz_offset)
-            reward = engine.update_streak(st, now)
+            reward = engine.update_streak(st, now, st.tz_offset)
             message = ''
             changed = False
             if action != 'sync':

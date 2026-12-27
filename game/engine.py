@@ -225,6 +225,14 @@ def tick(st: PetState, now: int, tz_offset: float = 0) -> List[str]:
             if st.cls:
                 events.append('class')
 
+    # Daily counters must roll over before the UI decides whether it can start a round.
+    minigames.reset_daily(st, now)
+    day = progress.day_of(now)
+    if st.ad != day:
+        st.ad, st.an = day, 0
+    # Suppress floating point dust at whole-coin boundaries after many short ticks.
+    st.coins = round(st.coins, 10)
+    st.tree_pending = round(st.tree_pending, 10)
     st.last_tick = now
     return events
 
@@ -279,8 +287,8 @@ def apply(st: PetState, action: str, arg: str, now: int) -> Tuple[PetState, str,
     to the message. `changed` tells the handler whether to bump `rev`
     and edit the widget.
     """
+    progress.ensure_quests(st, now)
     if action == 'sync':
-        progress.ensure_quests(st, now)
         return st, '', False
     st, message, changed = _apply_core(st, action, arg, now)
     if changed:
@@ -336,6 +344,8 @@ def _apply_core(st: PetState, action: str, arg: str,
         return st, message.strip(), True
 
     if action == 'clean':
+        if st.stage == STAGE_EGG:
+            return st, 'Сначала вылупись из яйца 🥚', False
         last = st.cooldowns.get('clean', 0)
         if now - last < CLEAN_COOLDOWN_SECONDS:
             return st, 'Мыть пока не нужно 🙂', False
@@ -430,14 +440,14 @@ def _apply_rename(st: PetState, arg: str) -> Tuple[PetState, str, bool]:
 
 
 def _apply_collect_tree(st: PetState) -> Tuple[PetState, str, bool]:
-    pending = int(round(st.tree_pending))
+    pending = int(st.tree_pending)
     if pending <= 0:
         lvl = st.room.get('tree', 0)
         if lvl == 0:
             return st, 'Дерева ещё нет — купи его в магазине комнат 🌳', False
         return st, 'Дерево пока не накопило монет, заходи позже 🌳', False
     st.coins += pending
-    st.tree_pending = 0.0
+    st.tree_pending -= pending
     return st, '🌳 Тряс дерево: +%d🪙 упало!' % pending, True
 
 
@@ -449,7 +459,7 @@ def _apply_buy_room(st: PetState, room_id: str) -> Tuple[PetState, str, bool]:
     price = item['prices'][lvl]
     if st.coins < price:
         return st, ('Не хватает монет: нужно %d🪙, есть %d🪙'
-                    % (price, int(round(st.coins)))), False
+                    % (price, int(st.coins))), False
     st.coins -= price
     st.room[room_id] = lvl + 1
     return st, '%s — уровень %d! ✨' % (item['title'], lvl + 1), True
@@ -465,7 +475,7 @@ def _apply_buy(st: PetState, item_id: str) -> Tuple[PetState, str, bool]:
     if st.coins < item['price']:
         return st, ('Не хватает монет: нужно %d🪙, у тебя %d🪙. '
                     'Спи побольше — во сне питомец зарабатывает!'
-                    % (item['price'], int(round(st.coins)))), False
+                    % (item['price'], int(st.coins))), False
     st.coins -= item['price']
     if item['kind'] == 'accessory':
         st.acc.append(item_id)
@@ -512,7 +522,7 @@ def _apply_open_case(st: PetState, case_id: str) -> Tuple[PetState, str, bool]:
         if st.coins < case['price']:
             return st, ('Не хватает монет: %s стоит %d🪙, у тебя %d🪙. '
                         'Спи побольше — во сне питомец зарабатывает!'
-                        % (case['title'], case['price'], int(round(st.coins)))), False
+                        % (case['title'], case['price'], int(st.coins))), False
         st.coins -= case['price']
     st.chests_total += 1
     line = apply_drop(st, roll(case))
@@ -534,6 +544,8 @@ def _apply_setpet(st: PetState, species_id: str) -> Tuple[PetState, str, bool]:
 def _apply_feed(st: PetState, arg: str, now: int) -> Tuple[PetState, str, bool]:
     if st.stage == STAGE_EGG:
         st.stage = STAGE_BABY
+        # Time spent as an unopened egg does not count as childhood.
+        st.born = st.last_tick = now
         st.satiety = _clamp(st.satiety + 25.0)
         st.mood = _clamp(st.mood + HATCH_MOOD_GAIN)
         st.care_score += 1
@@ -564,6 +576,7 @@ def _apply_feed(st: PetState, arg: str, now: int) -> Tuple[PetState, str, bool]:
         effects = {'satiety': SCAVENGE_SATIETY}
         title = 'яблочко, найденное в кустах 🌿'
 
+    before = round(st.satiety)
     st.satiety = _clamp(st.satiety + effects.get('satiety', 0.0)
                         + BOWL_SATIETY_PER_LEVEL * st.room.get('bowl', 0))
     st.mood = _clamp(st.mood + effects.get('mood', 0.0))
@@ -571,7 +584,7 @@ def _apply_feed(st: PetState, arg: str, now: int) -> Tuple[PetState, str, bool]:
     st.care_score += 1
     suffix = ' 🤒' if st.sick else ''
     message = ('%s съеден%s: +%s сытости\n'
-               % (title, suffix, int(effects.get('satiety', 0.0)))
+               % (title, suffix, round(st.satiety) - before)
                + progress.add_xp(st, XP_GRANTS['feed'], now))
     return st, message.strip(), True
 

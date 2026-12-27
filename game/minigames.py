@@ -44,6 +44,12 @@ def start(st: PetState, game_id: str, now: int) -> Tuple[PetState, str, bool]:
         return st, '%s спит… не буди 🤫' % st.name, False
     if st.energy < MG_ENERGY_COST:
         return st, 'Мало энергии для игры (нужно %d) 😴' % int(MG_ENERGY_COST), False
+    reset_daily(st, now)
+    if st.mg_games >= MG_GAMES_DAILY_CAP:
+        return st, 'Дневной лимит игр достигнут — заходи завтра 🙂', False
+    # One active round per pet. A restart supersedes an abandoned round.
+    for key in MG_GAMES:
+        st.cooldowns.pop(_SESSION_PREFIX + key, None)
     st.cooldowns[_SESSION_PREFIX + game_id] = now
     return st, '🎮 %s — старт! У тебя %d сек.' % (game['title'], MG_MAX_SECONDS), True
 
@@ -73,7 +79,7 @@ def end(st: PetState, arg: str, now: int) -> Tuple[PetState, str, bool]:
     cap = MG_SCORE_CAPS.get(game_id, 999)
     score = max(0, min(cap, score))
 
-    _daily_reset(st, now)
+    reset_daily(st, now)
     if st.mg_games >= MG_GAMES_DAILY_CAP:
         return st, 'Дневной лимит игр достигнут — заходи завтра 🙂', False
 
@@ -156,8 +162,11 @@ def _grant_gems(st: PetState, want: int, now: int) -> int:
     return gems
 
 
-def _daily_reset(st: PetState, now: int) -> None:
+def reset_daily(st: PetState, now: int) -> None:
     day = day_of(now)
+    if st.cooldowns.get('gday') != now // 86400:
+        st.cooldowns['gday'] = now // 86400
+        st.cooldowns['gcnt'] = 0
     if st.mg_day != day:
         st.mg_day = day
         st.mg_coins = 0
