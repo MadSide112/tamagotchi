@@ -72,3 +72,28 @@ class TestServeApp(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestMiniAppChunks(unittest.IsolatedAsyncioTestCase):
+    async def test_game_assets_are_complete_and_small(self):
+        import re
+        from pathlib import Path
+        html = (Path(__file__).resolve().parents[1] / 'webapp' / 'index.html').read_text()
+        app = build_web_app(object(), 'test', html)
+        async with TestClient(TestServer(app)) as client:
+            page = await client.get('/app')
+            shell = await page.text()
+            self.assertLess(int(page.headers['Content-Length']), 25000)
+            self.assertNotIn('@bundle', shell)
+            scripts = re.findall('src="(/ui/[^"]+)"', shell)
+            self.assertGreaterEqual(len(scripts), 4)
+            contents = ''
+            for src in scripts:
+                response = await client.get(src)
+                self.assertEqual(response.status, 200)
+                self.assertLess(int(response.headers['Content-Length']), 25000)
+                self.assertIn('immutable', response.headers['Cache-Control'])
+                contents += await response.text()
+            for key in ('room.png','gem.png','function boot(', 'function renderWorld(', 'function renderBattle('):
+                self.assertIn(key,contents)
+            self.assertEqual((await client.get('/ui/stale.js')).status,404)

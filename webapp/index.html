@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="icon" href="data:,">
 <title>🐣 Питомец</title>
 <style>/* @bundle:style.css */
@@ -308,12 +308,29 @@
   </div>
 </div>
 
-<script>const ART = /* @bundle:art.json */;</script>
-<script>/* @bundle:app.js */</script>
-<script>/* @bundle:games.js */</script>
-<script>/* @bundle:battle.js */</script>
-<script>/* @bundle:pixels.js */</script>
-<script>/* @bundle:world.js */</script>
-<script>boot();</script>
+<script>
+const ART = {};
+let missingScript = false;
+function loadFailed() {
+  const notice = document.getElementById('notice');
+  notice.textContent = 'Не удалось загрузить комнату. ';
+  const refresh = document.createElement('button');
+  refresh.textContent = 'Повторить';
+  refresh.onclick = () => location.reload();
+  notice.append(refresh);
+}
+const slow = setTimeout(loadFailed, 15000);
+document.addEventListener('DOMContentLoaded', () => {
+  clearTimeout(slow);
+  try {
+    if (missingScript || !ART['room.png'] || !ART['gem.png'] || typeof renderWorld !== 'function' || typeof renderBattle !== 'function') return loadFailed();
+    boot();
+  } catch (error) {
+    console.error(error);
+    loadFailed();
+  }
+});
+</script>
+<!-- @scripts -->
 </body>
 </html>

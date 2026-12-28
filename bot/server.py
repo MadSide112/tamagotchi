@@ -77,7 +77,7 @@ def _sign_dev_init_data(bot_token: str, now: int, user_id: int = DEV_TEST_USER_I
     return urlencode(pairs)
 
 
-_TG_JS_TAG = '<script src="https://telegram.org/js/telegram-web-app.js"></script>'
+_TG_JS_TAG = '<script defer src="https://telegram.org/js/telegram-web-app.js"></script>'
 
 _DEV_STUB_JS = (
     'window.Telegram={WebApp:{'
@@ -135,24 +135,54 @@ def build_web_app(app, bot_token: str, webapp_html: str,
                   assets_dir: Optional[Path] = None) -> web.Application:
     routes = web.RouteTableDef()
 
-    # Страница фиксирована на время жизни сервера: считаем ETag и gzip один раз.
-    # no-cache заставляет вебвью переспрашивать (304 без тела) — критично
-    # при медленном туннеле, где передача 40 КБ занимает до десятков секунд.
-    # Keep a single gzipped response and invalidate its ETag on any UI change.
+    # Split the page into parallel, cacheable responses for slow mobile tunnels.
     ui_dir = Path(__file__).resolve().parents[1] / 'webapp'
-    for filename in (
-        'style.css',
-        'art.json',
-        'app.js',
-        'games.js',
-        'battle.js',
-        'world.js',
-        'world.css',
-        'pixels.js',
-    ):
+
+    def read_ui(name):
+        return (ui_dir / name).read_text(encoding='utf-8')
+
+    chunks = {}
+    for filename in ('style.css', 'world.css'):
         marker = '/* @bundle:%s */' % filename
         if marker in webapp_html:
-            webapp_html = webapp_html.replace(marker, (ui_dir / filename).read_text(encoding='utf-8'))
+            webapp_html = webapp_html.replace(marker, read_ui(filename))
+    if '<!-- @scripts -->' in webapp_html:
+        atlas = list(json.loads(read_ui('art.json')).items())
+        parts = []
+        group = {}
+        for name, uri in atlas:
+            group[name] = uri
+            if sum(map(len, group.values())) >= 24000:
+                parts.append(group)
+                group = {}
+        if group:
+            parts.append(group)
+        sources = ['Object.assign(ART, ' + json.dumps(part) + ');' for part in parts]
+        for names in [('app.js', 'games.js', 'battle.js'), ('pixels.js', 'world.js')]:
+            sources.append(chr(10).join(read_ui(name) for name in names))
+        tags = []
+        for source in sources:
+            raw = source.encode('utf-8')
+            key = hashlib.sha256(raw).hexdigest()[:20]
+            chunks[key] = (raw, gzip.compress(raw, compresslevel=9))
+            tags.append(f'<script defer src="/ui/{key}.js" onerror="missingScript=true;loadFailed()"></script>')
+        webapp_html = webapp_html.replace('<!-- @scripts -->', chr(10).join(tags))
+
+    @routes.get('/ui/{key}.js')
+    async def serve_chunk(request):
+        chunk = chunks.get(request.match_info['key'])
+        if chunk is None:
+            raise web.HTTPNotFound()
+        headers = {
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Vary': 'Accept-Encoding',
+        }
+        use_gzip = _wants_gzip(request.headers.get('Accept-Encoding', ''))
+        if use_gzip:
+            headers['Content-Encoding'] = 'gzip'
+        return web.Response(body=chunk[1 if use_gzip else 0], headers=headers,
+                            content_type='application/javascript', charset='utf-8')
+
     page_raw = webapp_html.encode('utf-8')
     page_etag = '"%s"' % hashlib.sha1(page_raw).hexdigest()
     page_gzip = gzip.compress(page_raw, compresslevel=9)
@@ -336,6 +366,10 @@ def build_web_app(app, bot_token: str, webapp_html: str,
         response = await handler(request)
         if request.path.startswith('/api/'):
             response.headers['Cache-Control'] = 'private, no-store'
+            if isinstance(response, web.Response) and len(response.body or b'') > 1024:
+                response.headers['Vary'] = 'Accept-Encoding'
+                if _wants_gzip(request.headers.get('Accept-Encoding', '')):
+                    response.enable_compression(force=web.ContentCoding.gzip)
         if request.path.startswith('/assets/'):
             # ассеты неизменяемы: имена файлов фиксированы
             response.headers['Cache-Control'] = 'public, max-age=604800, immutable'
