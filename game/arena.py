@@ -1,5 +1,5 @@
-"""PvP-арена: асинхронные бои по снапшотам соперников; рейтинг меняется
-только у бойца."""
+"""Asynchronous festival events. Only the entrant earns rewards or changes rank."""
+
 import random
 import time
 
@@ -17,12 +17,25 @@ from game.balance import (
     BT_LOSE_MOOD,
     BT_WIN_MOOD,
 )
-from game.battle import fighter, my_fighter, resolve_auto
-from game.gear import gear_bonus
 from game.progress import add_xp
 
 
 # ------------------------- подбор соперников -------------------------
+
+
+def local_guest(level):
+    return {
+        'user_id': 'guest',
+        'name': 'Ива · гость игры',
+        'species': 'bunny',
+        'lv': level,
+        'mood': 70,
+        'p': 10,
+        'iq': 10,
+        'ch': 10,
+        'rating': ARENA_RATING_START,
+    }
+
 
 def pick_opponents(rows, my_uid, my_lv, limit=ARENA_CANDIDATES) -> list:
     """Кандидаты из сырых строк БД ([{'user_id', 'state'}]): не сам,
@@ -43,11 +56,15 @@ def pick_opponents(rows, my_uid, my_lv, limit=ARENA_CANDIDATES) -> list:
             lv = 1
         if lv < lo or lv > hi:
             continue
-        matches.append({'user_id': uid,
-                        'name': str(cand.get('n', 'Пуся')),
-                        'species': str(cand.get('sp', 'cat')),
-                        'lv': lv,
-                        'rating': cand.get('ar', ARENA_RATING_START)})
+        matches.append(
+            {
+                'user_id': uid,
+                'name': str(cand.get('n', 'Пуся')),
+                'species': str(cand.get('sp', 'cat')),
+                'lv': lv,
+                'rating': cand.get('ar', ARENA_RATING_START),
+            }
+        )
     return random.sample(matches, min(limit, len(matches)))
 
 
@@ -72,6 +89,7 @@ def snapshot_of(pet_state) -> dict:
 
 # ------------------------- бой -------------------------
 
+
 def _clamped_stat(snap, key) -> float:
     try:
         v = float(snap.get(key, 0.0))
@@ -82,13 +100,15 @@ def _clamped_stat(snap, key) -> float:
 
 def fight(st, opp_uid, snapshot, now):
     if st.lv < ARENA_MIN_LEVEL:
-        return st, 'Арена откроется на %d уровне 🏟' % ARENA_MIN_LEVEL, False
+        return st, 'Турнир откроется на %d уровне 🏟' % ARENA_MIN_LEVEL, False
     if st.sleeping:
         return st, 'Ты спишь 😴', False
     if st.sick:
         return st, 'Ты болеешь — сначала полечись 💊', False
     if st.bt:
         return st, 'Бой уже идёт! ⚔️', False
+    if st.life.get('walk'):
+        return st, 'Питомец на прогулке', False
     if st.ex:
         return st, 'Питомец в экспедиции 🎒', False
     if st.energy < ARENA_ENERGY_COST:
@@ -98,37 +118,25 @@ def fight(st, opp_uid, snapshot, now):
         st.ad = day
         st.an = 0
     if st.an >= ARENA_DAILY_CAP:
-        return st, ('Дневной лимит арены исчерпан (%d боёв) 🏟'
-                    % ARENA_DAILY_CAP), False
+        return st, ('Дневной лимит фестиваля исчерпан (%d стартов) 🏟' % ARENA_DAILY_CAP), False
 
     # санитарная обработка снапшота: данные соперника могут быть битыми
     snap = snapshot if isinstance(snapshot, dict) else {}
     name = str(snap.get('name') or 'Соперник')[:32]
-    species = str(snap.get('species') or 'cat')[:16]
+    st.energy -= ARENA_ENERGY_COST
+    rng = random.Random('%s:%s:%s' % (st.born, opp_uid, now))
+    event, stat = rng.choice([('Эстафета', 'p'), ('Викторина', 'iq'), ('Показ мод', 'ch')])
+
+    def points(skill, mood):
+        return round(skill * 0.35 + mood * 0.2 + rng.randrange(45))
+
+    mine = 3 * st.lv + points(getattr(st, stat), st.mood)
     try:
-        lv = int(snap.get('lv', 1))
+        level = max(1, min(99, int(snap.get('lv', 1))))
     except (TypeError, ValueError):
-        lv = 1
-    lv = max(1, min(99, lv))
-    cls = str(snap.get('cls') or '')[:16]
-    gi_raw = snap.get('gi') if isinstance(snap.get('gi'), list) else []
-    gi = [str(g)[:16] for g in gi_raw][:16]
-    gl = snap.get('gl') if isinstance(snap.get('gl'), dict) else {}
-    gw = snap.get('gw') if isinstance(snap.get('gw'), dict) else {}
-
-    st.energy = max(0.0, st.energy - ARENA_ENERGY_COST)
-    me = my_fighter(st)
-    me['name'] = st.name
-    opp = fighter(species=species, lv=lv, cls=cls,
-                  p=_clamped_stat(snap, 'p'), iq=_clamped_stat(snap, 'iq'),
-                  ch=_clamped_stat(snap, 'ch'), mood=_clamped_stat(snap, 'mood'),
-                  satiety=_clamped_stat(snap, 'satiety'),
-                  gear=gear_bonus(gi, gl, gw))
-    opp['name'] = name
-
-    seed = '%s:%s:%s' % (st.born, opp_uid, now)
-    winner, _log = resolve_auto(me, opp, seed)
-
+        level = 1
+    theirs = 3 * level + points(_clamped_stat(snap, stat), _clamped_stat(snap, 'mood'))
+    winner = 'a' if mine >= theirs else 'b'
     try:
         opp_rating = int(snap.get('rating', ARENA_RATING_START))
     except (TypeError, ValueError):
@@ -145,13 +153,18 @@ def fight(st, opp_uid, snapshot, now):
         st.coins += ARENA_WIN_COINS
         add_xp(st, ARENA_WIN_XP, now, bonus_source=False)
         msg = '🏆 Победа над %s!\n🪙 +%d 💬 +%d XP\n🏟 Рейтинг %d → %d (+%d)' % (
-            name, ARENA_WIN_COINS, ARENA_WIN_XP, old, st.ar, delta)
+            name,
+            ARENA_WIN_COINS,
+            ARENA_WIN_XP,
+            old,
+            st.ar,
+            delta,
+        )
     else:
         delta = -round(ARENA_K * expected)
         st.ar = max(ARENA_RATING_FLOOR, st.ar + delta)
         st.al += 1
         st.mood = max(0.0, min(100.0, st.mood + BT_LOSE_MOOD))
-        msg = '😵 Поражение от %s…\n🏟 Рейтинг %d → %d (%d)' % (
-            name, old, st.ar, delta)
+        msg = '😵 Первое место у %s…\n🏟 Рейтинг %d → %d (%d)' % (name, old, st.ar, delta)
     st.an += 1
-    return st, msg, True
+    return st, f'{event} · {mine} : {theirs}\n' + msg, True

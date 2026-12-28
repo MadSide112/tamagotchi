@@ -29,7 +29,7 @@ class PixelRoomTests(unittest.TestCase):
         for key in ('coins', 'energy', 'hygiene', 'satiety', 'mood', 'tree_pending', 'ch'):
             self.assertAlmostEqual(getattr(self.pet, key), getattr(expected, key), msg=key)
         self.assertEqual(self.pet.web_dict()['tree_pending'], 3)
-        self.assertEqual(self.pet.web_dict()['coins'], 15)
+        self.assertEqual(self.pet.web_dict()['coins'], 12)
 
     def test_tree_does_not_round_up_or_lose_change(self):
         self.pet.tree_pending = 1.9

@@ -23,15 +23,12 @@ from game.balance import (
     HATCH_MOOD_GAIN,
     HUNGER_DECAY_PER_HOUR,
     HUNGER_DECAY_SLEEP_PER_HOUR,
-    HUNGRY_NOTIFY_AT,
     HYGIENE_DECAY_PER_HOUR,
     NAME_MAX_LEN,
     LOW_STAT_THRESHOLD,
     MAX_OFFLINE_SECONDS,
     MOOD_DECAY_PER_HOUR,
     MOOD_EXTRA_DECAY_PER_HOUR,
-    NIGHT_END_HOUR,
-    NIGHT_START_HOUR,
     PET_COOLDOWN_SECONDS,
     PET_MOOD_GAIN,
     PLAY_ENERGY_COST,
@@ -67,6 +64,7 @@ from game.balance import (
     XP_GRANTS,
     ZONE_PLAY_MOOD_PER_LEVEL,
 )
+from game import world
 from game import battle
 from game import expeditions
 from game import gear
@@ -77,13 +75,38 @@ from game.pets import SPECIES, is_species
 from game.promo import redeem as redeem_promo
 from game.state import PetState
 
-ACTIONS = frozenset({'sync', 'feed', 'play', 'sleep', 'pet', 'clean', 'heal',
-                     'buy', 'wear', 'open_case', 'setpet', 'promo',
-                     'game_start', 'game_end', 'quest_claim', 'collect_tree',
-                     'prestige', 'visit', 'rename',
-                     'battle_start', 'battle_move', 'battle_flee',
-                     'expedition_start', 'expedition_collect',
-                     'gear_buy', 'gear_equip', 'gear_up', 'arena_fight'})
+ACTIONS = world.ACTIONS | frozenset(
+    {
+        'sync',
+        'feed',
+        'play',
+        'sleep',
+        'pet',
+        'clean',
+        'heal',
+        'buy',
+        'wear',
+        'open_case',
+        'setpet',
+        'promo',
+        'game_start',
+        'game_end',
+        'quest_claim',
+        'collect_tree',
+        'prestige',
+        'visit',
+        'rename',
+        'battle_start',
+        'battle_move',
+        'battle_flee',
+        'expedition_start',
+        'expedition_collect',
+        'gear_buy',
+        'gear_equip',
+        'gear_up',
+        'arena_fight',
+    }
+)
 
 
 def _clamp(v: float) -> float:
@@ -95,8 +118,8 @@ def _local_hour(now: int, tz_offset: float) -> float:
     return ((now + tz_offset * 3600) % 86400) / 3600.0
 
 
-def _night_hours(start: float, end: float, tz_offset: float) -> float:
-    """Hours of the interval [start, end] falling into the 23:00–07:00
+def _night_hours(start: float, end: float, tz_offset: float, bedtime=23) -> float:
+    """Hours of the interval [start, end] falling into the configured
     local night window (auto sleep)."""
     if end <= start:
         return 0.0
@@ -104,9 +127,9 @@ def _night_hours(start: float, end: float, tz_offset: float) -> float:
     first_day = int((start + tz_shift) // 86400)
     total = 0.0
     for day in range(first_day - 1, first_day + 3):
-        # окно: локальные 23:00 дня day -> локальные 07:00 следующего дня
-        ns = day * 86400 + NIGHT_START_HOUR * 3600 - tz_shift
-        ne = day * 86400 + (NIGHT_START_HOUR + 8) * 3600 - tz_shift
+        # Each local sleep interval lasts eight hours.
+        ns = day * 86400 + bedtime * 3600 - tz_shift
+        ne = ns + 8 * 3600
         s = max(start, ns)
         e = min(end, ne)
         if e > s:
@@ -138,13 +161,23 @@ def tick(st: PetState, now: int, tz_offset: float = 0) -> List[str]:
             sleep_h = hours
             st.auto_sleep = False
         else:
-            night_h = _night_hours(now - dt, now, tz_offset)
-            if _local_hour(now, tz_offset) >= NIGHT_START_HOUR \
-                    or _local_hour(now, tz_offset) < NIGHT_END_HOUR:
+            setting = st.life.get('bedtime', '23')
+            bedtime = 23 if setting == 'off' else int(setting)
+            awake_until = st.life.get('awake', 0)
+            night_h = (
+                0
+                if setting == 'off'
+                else _night_hours(max(now - dt, awake_until), now, tz_offset, bedtime)
+            )
+            if (
+                setting != 'off'
+                and now >= awake_until
+                and (_local_hour(now, tz_offset) - bedtime) % 24 < 8
+            ):
                 st.sleeping = True
                 st.auto_sleep = True
             elif st.auto_sleep:
-                # 7:00 утра — питомец просыпается сам
+                # The scheduled interval ended.
                 st.sleeping = False
                 st.auto_sleep = False
             sleep_h = night_h
@@ -234,6 +267,7 @@ def tick(st: PetState, now: int, tz_offset: float = 0) -> List[str]:
     st.coins = round(st.coins, 10)
     st.tree_pending = round(st.tree_pending, 10)
     st.last_tick = now
+    world.tick(st, now, events)
     return events
 
 
@@ -255,7 +289,7 @@ def update_streak(st: PetState, now: int,
     """
     from game.balance import DAILY_REWARDS
     day = time.strftime('%Y-%m-%d', time.gmtime(now + tz_offset * 3600))
-    if st.streak_day == day:
+    if st.streak_day >= day:
         return None
     yesterday = time.strftime('%Y-%m-%d', time.gmtime(now + tz_offset * 3600 - 86400))
     st.streak = st.streak + 1 if st.streak_day == yesterday else 1
@@ -287,11 +321,15 @@ def apply(st: PetState, action: str, arg: str, now: int) -> Tuple[PetState, str,
     to the message. `changed` tells the handler whether to bump `rev`
     and edit the widget.
     """
+    world.init(st, now)
     progress.ensure_quests(st, now)
     if action == 'sync':
         return st, '', False
     st, message, changed = _apply_core(st, action, arg, now)
     if changed:
+        reaction = world.after(st, action, arg, now)
+        if reaction:
+            message += ' ' + reaction
         progress.on_action(st, action)
     achv_lines = progress.check_achievements(st)
     if achv_lines:
@@ -301,7 +339,10 @@ def apply(st: PetState, action: str, arg: str, now: int) -> Tuple[PetState, str,
 
 def _apply_core(st: PetState, action: str, arg: str,
                 now: int) -> Tuple[PetState, str, bool]:
-
+    if st.life.get('walk') and action in ('expedition_start', 'battle_start', 'prestige'):
+        return st, 'Сначала дождись возвращения с прогулки', False
+    if action in world.ACTIONS:
+        return world.act(st, action, arg, now)
     if action == 'feed':
         return _apply_feed(st, arg, now)
 
@@ -322,14 +363,16 @@ def _apply_core(st: PetState, action: str, arg: str,
     if action == 'sleep':
         if st.stage == STAGE_EGG:
             return st, 'Яйцу не до сна 🙂', False
-        if st.sleeping and st.auto_sleep:
-            # ночной сон (23:00–07:00) вручную не прерывается
-            return st, '🌙 %s крепко спит — проснётся в 7:00 утра.' % st.name, False
+        if st.sleeping:
+            start = st.life.get('bedtime', '23')
+            if start != 'off':
+                elapsed = (_local_hour(now, st.tz_offset) - int(start)) % 24
+                if elapsed < 8:
+                    st.life['awake'] = now + round((8 - elapsed) * 3600)
         st.auto_sleep = False
         st.sleeping = not st.sleeping
         if st.sleeping:
-            return st, '😴 %s уснул… Пока спит, ищет монетки (+%d🪙/час).' % (
-                st.name, int(SLEEP_COINS_PER_HOUR)), True
+            return st, '😴 %s уснул и набирается сил.' % st.name, True
         return st, '☀️ Доброе утро!', True
 
     if action == 'pet':
@@ -349,12 +392,13 @@ def _apply_core(st: PetState, action: str, arg: str,
         last = st.cooldowns.get('clean', 0)
         if now - last < CLEAN_COOLDOWN_SECONDS:
             return st, 'Мыть пока не нужно 🙂', False
+        if st.hygiene >= 99:
+            return st, 'Лапки уже чистые!', False
         st.cooldowns['clean'] = now
         st.hygiene = 100.0
         st.coins += CLEAN_COINS
         st.care_score += 1
-        message = ('🛁 Чистота! +%d🪙\n' % CLEAN_COINS
-                   + progress.add_xp(st, XP_GRANTS['clean'], now))
+        message = '🛁 Чистота!\n' + progress.add_xp(st, XP_GRANTS['clean'], now)
         return st, message.strip(), True
 
     if action == 'heal':
@@ -413,9 +457,17 @@ def _apply_core(st: PetState, action: str, arg: str,
     if action == 'battle_flee':
         return battle.battle_flee(st, arg, now)
     if action == 'expedition_start':
+        if arg in world.ROUTES and st.ec < world.ROUTES[arg][6]:
+            return st, 'Маршрут ещё закрыт', False
         return expeditions.expedition_start(st, arg, now)
     if action == 'expedition_collect':
-        return expeditions.expedition_collect(st, arg, now)
+        world.settle_trip(st, now)
+        site = st.ex['i'] if st.ex else None
+        result = expeditions.expedition_collect(st, arg, now)
+        if site in world.ROUTES and result[2]:
+            raids = st.life['raids']
+            raids[site] = raids.get(site, 0) + 1
+        return result
     if action == 'gear_buy':
         return gear.gear_buy(st, arg, now)
     if action == 'gear_equip':
@@ -473,9 +525,14 @@ def _apply_buy(st: PetState, item_id: str) -> Tuple[PetState, str, bool]:
     if item['kind'] == 'accessory' and item_id in st.acc:
         return st, '%s уже куплен — надеть: /wear %s' % (item['title'], item_id), False
     if st.coins < item['price']:
-        return st, ('Не хватает монет: нужно %d🪙, у тебя %d🪙. '
-                    'Спи побольше — во сне питомец зарабатывает!'
-                    % (item['price'], int(st.coins))), False
+        return (
+            st,
+            (
+                'Не хватает монет: нужно %d🪙, у тебя %d🪙. '
+                'Попробуй мини-игры или отправься в поход.' % (item['price'], int(st.coins))
+            ),
+            False,
+        )
     st.coins -= item['price']
     if item['kind'] == 'accessory':
         st.acc.append(item_id)
@@ -492,7 +549,8 @@ def _apply_wear(st: PetState, item_id: str) -> Tuple[PetState, str, bool]:
     if item_id not in st.acc:
         return st, 'Сначала купи: /buy %s' % item_id, False
     st.worn = '' if st.worn == item_id else item_id
-    if st.worn:
+    if st.worn and item_id not in st.life.setdefault('tried', []):
+        st.life['tried'].append(item_id)
         st.ch = min(HIDDEN_CAP, st.ch + WEAR_CHARISMA)
     verb = 'Снял' if not st.worn else 'Надел'
     title = (SHOP.get(item_id, {}).get('title')
@@ -520,9 +578,15 @@ def _apply_open_case(st: PetState, case_id: str) -> Tuple[PetState, str, bool]:
         st.gems -= case['price']
     else:
         if st.coins < case['price']:
-            return st, ('Не хватает монет: %s стоит %d🪙, у тебя %d🪙. '
-                        'Спи побольше — во сне питомец зарабатывает!'
-                        % (case['title'], case['price'], int(st.coins))), False
+            return (
+                st,
+                (
+                    'Не хватает монет: %s стоит %d🪙, у тебя %d🪙. '
+                    'Попробуй мини-игры или отправься в поход.'
+                    % (case['title'], case['price'], int(st.coins))
+                ),
+                False,
+            )
         st.coins -= case['price']
     st.chests_total += 1
     line = apply_drop(st, roll(case))
@@ -546,6 +610,8 @@ def _apply_feed(st: PetState, arg: str, now: int) -> Tuple[PetState, str, bool]:
         st.stage = STAGE_BABY
         # Time spent as an unopened egg does not count as childhood.
         st.born = st.last_tick = now
+        st.life['cycle'] = now
+        world.tick(st, now, [])
         st.satiety = _clamp(st.satiety + 25.0)
         st.mood = _clamp(st.mood + HATCH_MOOD_GAIN)
         st.care_score += 1

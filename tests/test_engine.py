@@ -37,14 +37,14 @@ class TestTick(unittest.TestCase):
         self.assertAlmostEqual(st.energy, 96.0)
         self.assertAlmostEqual(st.hygiene, 96.0)
 
-    def test_sleep_regen_and_faster_hunger_and_coins(self):
+    def test_sleep_regen_and_slower_hunger_no_coins(self):
         st = baby()
         st.sleeping = True
         st.energy = 50.0
         engine.tick(st, T0 + HOUR)
         self.assertAlmostEqual(st.energy, 68.0)
-        self.assertAlmostEqual(st.satiety, 91.0)
-        self.assertAlmostEqual(st.coins, 33.0)  # 30 + 3/h sleep income
+        self.assertAlmostEqual(st.satiety, 98.0)
+        self.assertAlmostEqual(st.coins, 30.0)
 
     def test_sick_sleep_regens_without_penalty(self):
         st = baby()
@@ -162,9 +162,9 @@ class TestAutoSleep(unittest.TestCase):
         st = baby(self.NIGHT)
         st.energy = 50.0
         engine.tick(st, self.NIGHT + HOUR)  # час сна
-        self.assertAlmostEqual(st.satiety, 91.0)  # 9/ч во сне
+        self.assertAlmostEqual(st.satiety, 98.0)  # 2/ч во сне
         self.assertAlmostEqual(st.energy, 68.0)
-        self.assertAlmostEqual(st.coins, 33.0)
+        self.assertAlmostEqual(st.coins, 30.0)
         self.assertTrue(st.sleeping)
 
     def test_wakes_at_seven(self):
@@ -174,9 +174,9 @@ class TestAutoSleep(unittest.TestCase):
         self.assertFalse(st.sleeping)
         self.assertFalse(st.auto_sleep)
         # 8ч сна (23:00–07:00) + 1ч бодрствования
-        self.assertAlmostEqual(st.satiety, 100 - 8 * 9 - 6)
+        self.assertAlmostEqual(st.satiety, 100 - 8 * 2 - 6)
         self.assertAlmostEqual(st.energy, 100.0)  # 50 + 144, обрезано до 100
-        self.assertAlmostEqual(st.coins, 30 + 8 * 3)
+        self.assertAlmostEqual(st.coins, 30)
 
     def test_tz_shifts_night(self):
         # MSK = UTC+3: ночь 20:00–04:00 UTC, засыпает в 23:00 по местному
@@ -191,16 +191,16 @@ class TestAutoSleep(unittest.TestCase):
         engine.tick(st, T0 + 2 * HOUR)  # 14:00, день — спит дальше
         self.assertTrue(st.sleeping)
         self.assertFalse(st.auto_sleep)
-        self.assertAlmostEqual(st.satiety, 82.0)  # 9/ч во сне
-        self.assertAlmostEqual(st.coins, 36.0)
+        self.assertAlmostEqual(st.satiety, 96.0)  # 2/ч во сне
+        self.assertAlmostEqual(st.coins, 30.0)
 
-    def test_auto_sleep_blocks_manual_wake(self):
+    def test_auto_sleep_allows_manual_wake(self):
         st = baby(self.NIGHT)
         engine.tick(st, self.NIGHT + HOUR)
         st, message, changed = engine.apply(st, 'sleep', '', self.NIGHT + HOUR)
-        self.assertFalse(changed)
-        self.assertIn('7:00', message)
-        self.assertTrue(st.sleeping)
+        self.assertTrue(changed)
+        engine.tick(st,self.NIGHT+HOUR+60)
+        self.assertFalse(st.sleeping)
 
     def test_egg_does_not_auto_sleep(self):
         st = PetState.create('Пуся', self.NIGHT)
@@ -289,7 +289,8 @@ class TestStreak(unittest.TestCase):
         self.assertEqual(st2.streak, 2)
         self.assertEqual(reward['cycle_day'], 2)
 
-    def test_pending_case_opens_free(self):
+    @mock.patch('game.engine.roll', return_value={'kind':'item','id':'apple'})
+    def test_pending_case_opens_free(self, _roll):
         st = baby()
         coins_before = st.coins
         st.pending_case = 'golden'
@@ -365,11 +366,11 @@ class TestApply(unittest.TestCase):
         st, msg1, changed1 = engine.apply(st, 'clean', '', T0)
         self.assertTrue(changed1)
         self.assertEqual(st.hygiene, 100.0)
-        self.assertAlmostEqual(st.coins, 32.0)
+        self.assertAlmostEqual(st.coins, 30.0)
         st2, msg2, changed2 = engine.apply(st, 'clean', '', T0 + 60)
         self.assertFalse(changed2)
         st3, msg3, changed3 = engine.apply(st, 'clean', '', T0 + 301)
-        self.assertTrue(changed3)
+        self.assertFalse(changed3)  # still clean
 
     def test_heal_flow(self):
         st = baby()

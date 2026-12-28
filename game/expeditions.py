@@ -58,9 +58,8 @@ def expedition_collect(st, arg, now):
 
     # забота масштабирует базовую награду: 0.5 при нуле, 1.5 при сытости и
     # настроении 100
-    care = max(EXPEDITION_CARE_MULT_MIN,
-               min(EXPEDITION_CARE_MULT_MAX,
-                   0.5 + st.satiety / 200 + st.mood / 200))
+    condition = st.life.get('trip', {}).get('care', (st.satiety + st.mood) / 200)
+    care = max(EXPEDITION_CARE_MULT_MIN, min(EXPEDITION_CARE_MULT_MAX, 0.5 + condition))
     coins = round(exp['coins'] * care)
     st.coins += coins
     xp = round(exp['xp'] * care)

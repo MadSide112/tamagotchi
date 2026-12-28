@@ -191,3 +191,19 @@ class Db:
             'ON CONFLICT(code) DO UPDATE SET uses = uses + 1',
             (code,),
         )
+
+    def _pair(self, rows):
+        with self._lock, self._conn:
+            self._conn.executemany('UPDATE pets SET state=?, updated_at=? WHERE user_id=?', rows)
+
+    async def save_pair(self, rows):
+        await asyncio.to_thread(self._pair, rows)
+
+    async def reminder_ids(self):
+        rows = await asyncio.to_thread(
+            self._run,
+            'SELECT user_id FROM pets WHERE state LIKE \'%"bell":true%\' AND state LIKE \'%"trip":{%\'',
+            (),
+            'all',
+        )
+        return [r[0] for r in rows]

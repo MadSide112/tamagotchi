@@ -119,10 +119,12 @@ main{padding:0 14px calc(100px + env(safe-area-inset-bottom))}
   .acc-scarf { width: 27%; left: 36%; top: 66%; }
   .egg {
     position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%);
-    font-size: 64px; animation: wobble 2.4s ease-in-out infinite;
+    font-size: 64px;
   }
-  @keyframes wobble { 0%,100% { transform: translateX(-50%) rotate(-4deg); }
-                      50% { transform: translateX(-50%) rotate(5deg); } }
+  .egg img { animation: wobble 2.4s ease-in-out infinite;
+  }
+  @keyframes wobble { 0%,100% { transform: rotate(-4deg); }
+                      50% { transform: rotate(5deg); } }
   .zzz {
     position: absolute; right: 12%; top: 16%; font-size: 22px; font-weight: 700;
     color: #8fb7dd; animation: zfloat 2s ease-in-out infinite; display: none;

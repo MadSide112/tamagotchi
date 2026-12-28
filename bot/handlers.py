@@ -7,6 +7,7 @@ Server-authoritative rules implemented here:
 - in groups the bot answers only commands addressed to it, mentions and replies.
 """
 import asyncio
+from game import neighbors
 import calendar
 import json
 import logging
@@ -18,11 +19,8 @@ from game import arena
 from game import engine
 from game import progress
 from game.balance import (
-    FRIEND_ACC,
-    FRIEND_POINTS_PER_VISIT,
-    FRIEND_VISIT_COOLDOWN_HOURS,
+    ARENA_LEVEL_WINDOW,
     HUNGRY_NOTIFY_EVERY_SECONDS,
-    HUNGRY_NOTIFY_AT,
     MG_DAILY_COIN_CAP,
     MG_ENERGY_COST,
     NAME_MAX_LEN,
@@ -46,9 +44,9 @@ HELP_TEXT = (
     'УХОД\n'
     '/feed [apple|fish|cake] — покормить лучшей едой из инвентаря; '
     'если еды нет — питомец ищет сам (+10 сытости, раз в 3 мин)\n'
-    '/clean — помыть (+2🪙)\n'
+    '/clean — помыть\n'
     '/play — игры: +настроение, −энергия\n'
-    '/sleep — сон: энергия +10/ч и доход 3🪙/ч\n'
+    '/sleep — сон восстанавливает 18 энергии в час\n'
     '/pet — погладить (кулдаун 1 мин)\n'
     '/heal — вылечить (нужен 💊)\n\n'
     'БОЛЕЗНЬ 🤒\n'
@@ -61,14 +59,14 @@ HELP_TEXT = (
     'при хорошем уходе — Красавец ✨, запущенный — Хулиган 😈. Промахи — '
     'это нули в статах и запущенная болезнь, они не откатываются.\n\n'
     'МОНЕТЫ 🪙\n'
-    'Копятся во сне (+3/ч), за мытьё (+2), за ежедневный стрик '
-    '(+10 и +5 за каждый день подряд, кап +60) и за друзей (/ref).\n\n'
+    'За игры, желания, походы, ежедневные подарки '
+    'и за друзей (/ref).\n\n'
     'ПРОГРЕСС 2.0 🎮\n'
     'Действия дают опыт: уровни, скрытые статы (сила/ум/харизма) и класс '
     'взрослого: Воин ⚔️ +15%% монет в играх, Маг 🔮 +20%% XP, '
     'Аристократ 👑 −25%% голод.\n'
-    'На 30 уровне — /prestige: питомец в Зал Славы 🏛, новое яйцо, '
-    '+10%% XP навсегда за каждое поколение.\n'
+    'На 30 уровне — /prestige: питомец в семейное древо, новое яйцо, '
+    'уровень дома сохраняется.\n'
     '/games — мини-игры (монеты капятся на день: %d🪙)\n'
     '/quests — 3 квеста в день, все три — бонус +%d🪙\n\n'
     'МАГАЗИН И ПРОЧЕЕ\n'
@@ -234,8 +232,9 @@ class App:
                     message = '%s\n🔥 Стрик %d: %s' % (message, st.streak, reward['label'])
                 if row['message_id']:
                     try:
-                        await self.api.edit_widget_data(chat_id, row['message_id'],
-                                                        st.to_json())
+                        await self.api.edit_widget_data(
+                            chat_id, row['message_id'], st.widget_json()
+                        )
                     except ApiError as err:
                         log.warning('editMessageWidgetData failed: %s', err.description)
             await self.db.save_pet(user_id, chat_id, row['message_id'], st.to_json(),
@@ -256,22 +255,55 @@ class App:
         granted for today's first visit (or None), or (None, hint, None)
         when no pet exists.
         """
+        if action in ('social', 'visit'):
+            return await self._social_action(
+                user_id, 'friend:' + arg if action == 'visit' else arg, tz_offset
+            )
         async with self._lock(user_id):
             row = await self.db.get_pet(user_id)
             if row is None:
                 return None, 'Сначала заведи питомца: /start 🐣', None
             now = int(time.time())
             st = PetState.from_json(row['state'])
-            st.tz_offset = tz_offset   # запоминаем пояс для ночных тиков из чата
-            events = engine.tick(st, now, tz_offset)
+            st.tz_offset = tz_offset  # запоминаем пояс для ночных тиков из чата
+            engine.tick(st, now, tz_offset)
             reward = engine.update_streak(st, now, tz_offset)
             if reward:
                 # награда за вход сохраняется сразу: часть действий выходит
                 # раньше хвоста (визит, промокод) и не сохраняет состояние
                 await self.db.save_pet(user_id, row['chat_id'], row['message_id'],
                                        st.to_json(), row['warn_ts'], row['sick_warn'], now)
-            if action == 'visit':
-                st, message = await self._visit(user_id, st, row, arg, now)
+            if action == 'postcard':
+                from bot.postcards import compose
+
+                index, _, stamp = arg.partition(':')
+                album = st.life['album']
+                if (
+                    not index.isascii()
+                    or not index.isdigit()
+                    or int(index) >= len(album)
+                    or str(album[int(index)][0]) != stamp
+                ):
+                    return st.web_dict(), 'Альбом обновился. Выбери снимок ещё раз', reward
+                if row['chat_id'] != user_id or now - st.cooldowns.get('photo', 0) < 15:
+                    return st.web_dict(), 'Отправка доступна в личном чате раз в 15 секунд', reward
+                shot = album[int(index)]
+                st.cooldowns['photo'] = now
+                await self.db.save_pet(
+                    user_id,
+                    user_id,
+                    row['message_id'],
+                    st.to_json(),
+                    row['warn_ts'],
+                    row['sick_warn'],
+                    now,
+                )
+                try:
+                    photo = await asyncio.to_thread(compose, shot)
+                    await self.api.send_postcard(user_id, shot[3] + ' · ' + shot[1], photo)
+                    message = 'Открытка отправлена в чат с ботом'
+                except Exception:
+                    message = 'Не удалось отправить. Сохрани PNG из альбома'
                 return st.web_dict(), message, reward
             if action == 'arena_fight':
                 st, message = await self._arena_fight(user_id, st, row, arg, now)
@@ -304,8 +336,9 @@ class App:
                 changed = True
             if row['message_id'] and changed:
                 try:
-                    await self.api.edit_widget_data(row['chat_id'], row['message_id'],
-                                                    st.to_json())
+                    await self.api.edit_widget_data(
+                        row['chat_id'], row['message_id'], st.widget_json()
+                    )
                 except ApiError as err:
                     log.warning('editMessageWidgetData failed: %s', err.description)
             await self.db.save_pet(user_id, row['chat_id'], row['message_id'],
@@ -334,49 +367,53 @@ class App:
                     st.ref_by = ref_id
                     st.coins += REF_BONUS
             try:
-                msg = await self.api.send_widget(chat_id, self.widget_html, st.to_json(),
-                                                 WIDGET_CAPTION)
-            except ApiError as err:
-                log.error('sendWidget failed for chat %s: %s', chat_id, err.description)
+                msg = await self.api.send_widget(
+                    chat_id, self.widget_html, st.widget_json(), WIDGET_CAPTION
+                )
+            except ApiError:
+                log.info('Widget unavailable, using the Mini App button')
                 reply_markup = None
                 if self.web_app_url:
-                    reply_markup = {'inline_keyboard': [[
-                        {'text': '🐣 Открыть питомца', 'web_app': {'url': self.web_app_url}}
-                    ]]}
+                    reply_markup = {
+                        'inline_keyboard': [
+                            [{'text': '🐣 Открыть питомца', 'web_app': {'url': self.web_app_url}}]
+                        ]
+                    }
                 await self.api.send_message(
                     chat_id,
-                    'Питомец готов, но Telegram пока не пускает обычных ботов к виджетам '
-                    '(ограничение сервера с 13.11.2026, INPUT_MEDIA_WIDGET_NOT_ALLOWED).\n'
-                    'Играй через кнопку ниже или командами: /feed /play /sleep /pet /clean '
-                    '/shop /buy /wear /top!',
-                    reply_markup=reply_markup)
+                    '🐾 Добро пожаловать домой! Открой игру, чтобы увидеть питомца. '
+                    'В дневнике тебя ждут истории, а на карте — прогулки. /help',
+                    reply_markup=reply_markup,
+                )
                 # persist the pet even without a widget: text-mode care commands
                 # (feed/clean/heal/...) must work regardless of widget availability
                 await self.db.save_pet(user_id, chat_id, None, st.to_json(), 0, 0, now)
-                if st.ref_by and fresh:
-                    await self._grant_ref(user_id, st.ref_by)
-                return
-            await self.api.pin_message(chat_id, msg['message_id'])
-            await self.db.save_pet(user_id, chat_id, msg['message_id'], st.to_json(),
-                                   0, 0, now)
-            if st.ref_by and fresh:
-                await self.api.send_message(
-                    chat_id, '🎁 Ты пришёл по приглашению: +%d🪙 стартовый бонус!' % REF_BONUS)
-                await self._grant_ref(user_id, st.ref_by)
+            else:
+                await self.api.pin_message(chat_id, msg['message_id'])
+                await self.db.save_pet(user_id, chat_id, msg['message_id'], st.to_json(), 0, 0, now)
+        if st.ref_by and fresh:
+            await self._grant_ref(user_id, st.ref_by)
+            await self.api.send_message(chat_id, '🎁 Бонус за приглашение · +%d🪙' % REF_BONUS)
 
     async def _grant_ref(self, invitee_id: int, referrer_id: int) -> None:
-        """Reward the referrer. Lock-free on purpose: acquiring the referrer's
-        lock here could deadlock opposite-direction referrals; the lost-update
-        window is a single coins increment and is acceptable."""
-        row = await self.db.get_pet(referrer_id)
-        if row is None:
-            return
-        now = int(time.time())
-        st = PetState.from_json(row['state'])
-        st.coins += REF_BONUS
-        st.rev += 1
-        await self.db.save_pet(referrer_id, row['chat_id'], row['message_id'],
-                               st.to_json(), row['warn_ts'], row['sick_warn'], now)
+        """Only called after releasing the inviting player's counterpart lock."""
+        async with self._lock(referrer_id):
+            row = await self.db.get_pet(referrer_id)
+            if row is None:
+                return
+            now = int(time.time())
+            st = PetState.from_json(row['state'])
+            st.coins += REF_BONUS
+            st.rev += 1
+            await self.db.save_pet(
+                referrer_id,
+                row['chat_id'],
+                row['message_id'],
+                st.to_json(),
+                row['warn_ts'],
+                row['sick_warn'],
+                now,
+            )
         try:
             await self.api.send_message(
                 row['chat_id'], '🎁 По твоему приглашению завёлся питомец: +%d🪙!' % REF_BONUS)
@@ -422,13 +459,13 @@ class App:
             state_json = st.to_json()
             if row['message_id']:
                 try:
-                    await self.api.edit_widget_data(chat_id, row['message_id'], state_json)
+                    await self.api.edit_widget_data(chat_id, row['message_id'], st.widget_json())
                 except ApiError as err:
                     log.warning('editMessageWidgetData failed: %s', err.description)
             await self.db.save_pet(user_id, chat_id, row['message_id'], state_json,
                                    row['warn_ts'], row['sick_warn'], now)
             await self.api.send_message(chat_id, '🎁 Код принят: +%d🪙!' % REF_BONUS)
-            await self._grant_ref(user_id, ref_id)
+        await self._grant_ref(user_id, ref_id)
 
     @staticmethod
     def _parse_ref(args: str) -> int:
@@ -486,65 +523,61 @@ class App:
                                    st.to_json(), row['warn_ts'], row['sick_warn'], now)
             await self.api.send_message(chat_id, '\n'.join(lines))
 
-    async def _visit(self, user_id: int, st: PetState, row, arg: str,
-                     now: int) -> Tuple[PetState, str]:
-        """Визит в гости к другу. Гость: +1 очко дружбы (кулдаун 20 ч),
-        хозяину питомца +3 сытости. При 10 очках — 💍 Кольцо дружбы."""
-        target_id = (arg or '').strip()
-        if not target_id.isdigit():
-            return st, 'Не понял, к кому в гости 🤔'
-        target_id = int(target_id)
-        if target_id == user_id:
-            return st, 'К себе в гости не сходишь 🙂'
-        frow = await self.db.get_pet(target_id)
-        if not frow:
-            return st, 'У этого пользователя ещё нет питомца 🐣'
-        key = 'vis_%d' % target_id
-        last = st.cooldowns.get(key, 0)
-        if now - last < FRIEND_VISIT_COOLDOWN_HOURS * 3600:
-            wait_h = int((FRIEND_VISIT_COOLDOWN_HOURS * 3600
-                          - (now - last) + 3599) // 3600)
-            cool_name = PetState.from_json(frow['state']).name
-            return st, ('К %s ты уже приходил — следующий визит через ~%d ч.'
-                        % (cool_name, wait_h))
-        fst = PetState.from_json(frow['state'])
-        fname = fst.name
-        st.cooldowns[key] = now
-        st.friend_pts = min(999, st.friend_pts + FRIEND_POINTS_PER_VISIT)
-        fst.satiety = min(100.0, fst.satiety + 3.0)
-        fst.rev += 1
-        messages = ['🚪 Ты в гостях у %s! +1 очко дружбы.' % fname]
-        for acc_id, meta in FRIEND_ACC.items():
-            if acc_id in st.acc:
-                continue
-            if st.friend_pts >= meta['need']:
-                st.acc.append(acc_id)
-                messages.append('🎉 Дружба крепка: получен %s!' % meta['title'])
-        messages.append('🍖 %s подкрепился в гостях (+3 сытости).' % fname)
-        await self.db.save_pet(user_id, row['chat_id'], row['message_id'],
-                               st.to_json(), row['warn_ts'], row['sick_warn'], now)
-        await self.db.save_pet(target_id, frow['chat_id'], frow['message_id'],
-                               fst.to_json(), frow['warn_ts'], frow['sick_warn'], now)
-        st.rev += 1
-        return st, '\n'.join(messages)
+    async def _social_action(self, uid, arg, tz):
+        cmd, _, rest = arg.partition(':')
+        target, _, data = rest.partition(':')
+        other = int(target) if target.isascii() and target.isdigit() and len(target) <= 16 else 0
+        if not other or uid == other:
+            state, _, daily = await self.web_action(uid, 'sync', tz_offset=tz)
+            return state, 'Проверь ID друга', daily
+        async with self._lock(min(uid, other)), self._lock(max(uid, other)):
+            now = int(time.time())
+            rows = [await self.db.get_pet(i) for i in (uid, other)]
+            if not rows[0]:
+                return None, 'Сначала /start', None
+            a = PetState.from_json(rows[0]['state'])
+            a.tz_offset = tz
+            engine.tick(a, now, tz)
+            engine.apply(a, 'sync', '', now)
+            daily = engine.update_streak(a, now, tz)
+            msg = 'У друга пока нет питомца'
+            updates = []
+            if rows[1]:
+                b = PetState.from_json(rows[1]['state'])
+                engine.tick(b, now, b.tz_offset)
+                msg, ok = neighbors.apply(a, b, uid, other, cmd, data, now)
+                if ok:
+                    a.rev += 1
+                    b.rev += 1
+                    updates.append((b.to_json(), now, other))
+            updates.append((a.to_json(), now, uid))
+            await self.db.save_pair(updates)
+            return a.web_dict(), msg, daily
 
     async def _arena_fight(self, user_id: int, st: PetState, row, arg: str,
                            now: int) -> Tuple[PetState, str]:
-        """Бой на арене: соперник читается из БД read-only, рейтинг меняется
-        только у бойца. Перехват до engine.apply (как 'visit')."""
-        uid_txt = str(arg).strip()
-        if not uid_txt.isdigit():
-            return st, 'Не понял, кого вызываю 🤷'
-        opp_uid = int(uid_txt)
-        if opp_uid == user_id:
-            return st, 'С самим собой драться нельзя 🙂'
-        opp_row = await self.db.get_pet(opp_uid)
-        if not opp_row:
-            return st, 'У этого пользователя ещё нет питомца 🐣'
-        opp_st = PetState.from_json(opp_row['state'])
-        if opp_st.stage < 1:
-            return st, 'Соперник ещё в яйце 🥚'
-        st, message, changed = arena.fight(st, opp_uid, arena.snapshot_of(opp_st), now)
+        """Compare festival scores with a nearby player or the village guest."""
+        target = arg.strip()
+        if not st.stage:
+            return st, 'Сначала вылупись'
+        if target == 'guest':
+            opp_uid = 0
+            opponent = arena.local_guest(st.lv)
+        else:
+            if not target.isascii() or not target.isdigit() or len(target) > 16:
+                return st, 'Выбери участника'
+            opp_uid = int(target)
+            if opp_uid == user_id:
+                return st, 'Выбери другого участника'
+            opp_row = await self.db.get_pet(opp_uid)
+            if not opp_row:
+                return st, 'Участник не найден'
+            other = PetState.from_json(opp_row['state'])
+            lo, hi = ARENA_LEVEL_WINDOW
+            if not other.stage or not lo <= other.lv - st.lv <= hi:
+                return st, 'Выбери участника своего уровня'
+            opponent = arena.snapshot_of(other)
+        st, message, changed = arena.fight(st, opp_uid, opponent, now)
         if changed:
             progress.ensure_quests(st, now)
             progress.on_action(st, 'arena_fight')
@@ -588,7 +621,7 @@ class App:
             st.rev += 1
             state_json = st.to_json()
             if row['message_id']:
-                await self.api.edit_widget_data(chat_id, row['message_id'], state_json)
+                await self.api.edit_widget_data(chat_id, row['message_id'], st.widget_json())
             await self.db.save_pet(user_id, chat_id, row['message_id'], state_json,
                                    row['warn_ts'], row['sick_warn'], now)
             await self.api.send_message(chat_id, 'Теперь его зовут %s!' % name)
@@ -674,7 +707,7 @@ class App:
 
             if chat_id and message_id and state_json != row['state']:
                 try:
-                    await self.api.edit_widget_data(chat_id, message_id, state_json)
+                    await self.api.edit_widget_data(chat_id, message_id, st.widget_json())
                 except ApiError as err:
                     if 'not found' in err.description.lower():
                         # Widget message was deleted by the user: keep server state,
@@ -682,8 +715,9 @@ class App:
                         message_id = None
                     else:
                         log.warning('editMessageWidgetData failed: %s', err.description)
-                        await self._safe_answer(query_id,
-                                                'Слишком много действий, подожди минуту 🙂')
+                        await self._safe_answer(
+                            query_id, 'Слишком много действий, подожди минуту 🙂'
+                        )
                         return
 
             await self.db.save_pet(user_id, chat_id, message_id, state_json,

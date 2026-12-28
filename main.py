@@ -8,6 +8,7 @@ import logging
 import pathlib
 import sys
 
+from bot import reminders
 from bot.api import ApiError, TelegramApi
 from bot.handlers import App
 from bot.polling import run_polling
@@ -95,10 +96,12 @@ async def amain() -> None:
         runner = await run_web_server(app, token, webapp_html, WEB_PORT,
                                       assets_dir=root / 'webapp' / 'assets')
         logging.info('web server ready on port %d (waiting for tunnel url)', WEB_PORT)
+        notifier = asyncio.create_task(reminders.run(app))
         refresher = asyncio.create_task(refresh_menu_button(api, root, app))
         try:
             await run_polling(app)
         finally:
+            notifier.cancel()
             refresher.cancel()
             await runner.cleanup()
 

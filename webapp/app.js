@@ -87,8 +87,8 @@ function careClock() {
   $('btnFeed').disabled = !!p.stage && !count && !!left('scavenge');
   $('subFeed').textContent = !p.stage ? 'Первое знакомство' : count ? 'В запасе · ' + count :
     left('scavenge') ? 'Поиск ' + clock(left('scavenge')) : 'Найти еду';
-  $('btnClean').disabled = !!left('clean');
-  $('subClean').textContent = left('clean') ? 'Через ' + clock(left('clean')) : '+' + c.clean_coins + ' монеты';
+  $('btnClean').disabled = !!left('clean') || p.hygiene>=99;
+  $('subClean').textContent = left('clean') ? 'Через ' + clock(left('clean')) : p.hygiene>=99 ? 'Лапки чистые' : 'До блеска';
 }
 function render(p) {
   pet = p;
@@ -113,7 +113,7 @@ function render(p) {
     $(id).nextElementSibling.firstElementChild.style.width = value + '%';
   }
   $('hint').textContent = egg ? 'Нажми на яйцо, чтобы познакомиться' : p.sick ? 'Мне нездоровится. Нужна микстура.' :
-    p.auto_sleep ? 'Сплю до ' + c.night_end + ':00 по твоему времени' : p.sleeping ? 'Тихо… Набираюсь сил' :
+    p.auto_sleep ? 'Сплю до ' + ((+(p.life.bedtime||23)+8)%24) + ':00. Можешь разбудить' : p.sleeping ? 'Тихо… Набираюсь сил' :
     p.satiety < 35 ? 'А что у нас на обед?' : p.energy < c.play_min ? 'Хочу немного поспать' :
     p.hygiene < 40 ? 'Пора купаться!' : p.mood < 50 ? 'Поиграем вместе?' : 'Нажми на меня, чтобы погладить';
   $('btnFeed').querySelector('b').textContent = egg ? 'Вылупить' : 'Покормить';
@@ -121,9 +121,9 @@ function render(p) {
   $('btnFeed').style.gridColumn = egg ? '1 / -1' : '';
   $('btnPlay').disabled = p.sleeping || p.energy < c.play_min;
   $('subPlay').textContent = p.sleeping ? 'Питомец спит' : 'Радость ↑ · −' + c.play_cost + '⚡';
-  $('btnSleep').disabled = p.auto_sleep;
-  $('btnSleep').querySelector('b').textContent = p.auto_sleep ? 'Ночной сон' : p.sleeping ? 'Разбудить' : 'Уложить';
-  $('subSleep').textContent = p.auto_sleep ? 'До ' + c.night_end + ':00' : p.sleeping ? 'Пора вставать' : '+' + c.sleep_coins + ' монеты/ч';
+  $('btnSleep').disabled = false;
+  $('btnSleep').querySelector('b').textContent = p.sleeping ? 'Разбудить' : 'Уложить';
+  $('subSleep').textContent = p.sleeping ? 'Пора вставать' : 'Вернуть силы';
   careClock();
   const done = p.quests.filter(q => q[2] >= q[1]).length;
   $('questCount').textContent = done + '/' + p.quests.length;
@@ -141,7 +141,7 @@ function render(p) {
   news(p.q_claimed ? 'Задания дня выполнены' : done === p.quests.length ? 'Забрать награду за задания' : 'Задания дня · ' + done + ' из ' + p.quests.length, () => showTab('games',1));
   renderShop(); renderPets(); renderChests(); renderInv(); renderStats(); renderGames(p);
   renderQuests(p); renderRoom(p); renderRoomItems(p); renderFrags(p); renderVisit(p);
-  renderProgress(p); renderAchv(p); renderBattle(p);
+  renderProgress(p); renderAchv(p); renderWorld(p); renderBattle(p);
 }
 function $(id) { return document.getElementById(id); }
 function authed() { return !!INIT; }
@@ -250,7 +250,7 @@ function renderPets() {
   var owned = pet ? (pet.pets || []) : [];
   SPECIES_META.forEach(function(sp) {
     var has = owned.indexOf(sp.id) >= 0;
-    if (!has && sp.where === 'promo') return;  // промо-питомцы скрыты, пока не получены
+      // промо-питомцы скрыты, пока не получены
     var card = document.createElement('div');
     card.className = 'petcard' + (has ? '' : ' locked');
     var img = document.createElement('img');
@@ -271,8 +271,7 @@ function renderPets() {
     } else {
       var lock = document.createElement('div');
       lock.className = 'lock';
-      lock.textContent = sp.id === 'fox' || sp.id === 'panda' || sp.id === 'snow_leopard'
-        ? '🧩 осколки' : '🔒 из сундука';
+      lock.textContent = 'Походы · '+pet.expeditions_done+'/'+META.world.unlock[sp.id];
       card.appendChild(lock);
     }
     grid.appendChild(card);
@@ -524,7 +523,7 @@ function renderQuests(p) {
     var m = questMeta(q[0]);
     var done = q[2] >= q[1];
     if (!done) all = false;
-    total += m.reward || 0;
+    if (!p.life.claimed.includes(q[0])) total += m.reward || 0;
     var row = document.createElement('div');
     row.className = 'qrow';
     row.innerHTML =
@@ -533,13 +532,15 @@ function renderQuests(p) {
       '<div class="qbar"><div class="qfill' + (done ? ' done' : '') + '" style="width:' +
       Math.min(100, Math.round(q[2] / q[1] * 100)) + '%"></div></div>' +
       '<div class="qmeta">' + Math.min(q[2], q[1]) + ' из ' + q[1] + '</div>';
+    if (!done) row.onclick = () => goWish(q[0]);
+    if (!done) row.querySelector('.qmeta').textContent+=' · Перейти →';
     box.appendChild(row);
   });
   if (!qs.length) box.innerHTML = '<div class="muted">Квесты появятся чуть позже 🌙</div>';
   var btn = $('questClaim');
   btn.disabled = !all || !!p.q_claimed;
   btn.textContent = p.q_claimed ? 'Награда за день получена ✅'
-    : all ? ('Забрать ' + (total + META.quest_bonus) + '🪙 · все 3 + бонус')
+    : all ? ('Забрать ' + (total + META.quest_bonus) + '🪙 · бонус')
     : 'Бонус за все задания · +' + META.quest_bonus + '🪙';
 }
 
@@ -640,10 +641,10 @@ function renderProgress(p) {
   $('prFill').style.width = (p.level >= maxL ? 100
     : Math.min(100, Math.round((p.xp || 0) / (p.xp_need || 1) * 100))) + '%';
   $('prXp').textContent = p.level >= maxL
-    ? 'XP максимален — пора в Зал Славы 🏛'
+    ? 'Дом достиг высшего уровня'
     : ((p.xp || 0) + ' / ' + (p.xp_need || 1) + ' XP до уровня ' + (p.level + 1));
   $('prGen').textContent = 'Поколение ' + p.gen +
-    (p.gen > 1 ? ' · +' + ((p.gen - 1) * 10) + '% XP навсегда' : ' · первое');
+    (p.gen > 1 ? ' · семейное древо' : ' · первое');
   var cls = (META.classes || []).filter(function(x) { return x.id === p.cls; })[0];
   $('prClass').textContent = cls ? cls.title : 'пока без класса';
   $('prClassDesc').textContent = cls ? cls.desc
@@ -677,7 +678,7 @@ function renderProgress(p) {
   var btn = $('prestigeBtn');
   var ready = p.stage >= 3 && p.level >= maxL;
   btn.disabled = !ready;
-  btn.textContent = ready ? '🏛 Отправить в Зал Славы · новое яйцо +10% XP'
+  btn.textContent = ready ? 'Новое поколение'
     : (p.stage < 3 ? 'Нужен взрослый питомец'
                    : ('Нужен ' + maxL + '-й уровень (сейчас ' + p.level + ')'));
 }
@@ -719,8 +720,8 @@ function initProgress() {
   $('visitInput').addEventListener('keydown', function(e) {
     if (e.key === 'Enter') submitVisit();
   });
-  $('prestigeBtn').onclick = () => choose('Отправить питомца в Зал Славы навсегда?', [
-    ['Начать новое поколение', 'Новое яйцо и +10% опыта', () => doAction('prestige')]
+  $('prestigeBtn').onclick = () => choose('Начать новое поколение?', [
+    ['Начать новое поколение', 'Новое яйцо. Уровень дома останется', () => doAction('prestige')]
   ]);
 }
 var dailyShownKey = null;   // одна попап-сессия на награду: не показывать повторно
@@ -752,7 +753,7 @@ function closeDaily() { $('dailyModal').classList.remove('open'); }
 
 
 async function sync() {
-  if (syncing || busy || document.hidden || G || $('sheet').open) return;
+  if (syncing || busy || (pet && document.hidden) || document.activeElement?.matches('input,select') || G || $('sheet').open) return;
   const version = generation;
   syncing = true;
   try {
@@ -776,7 +777,7 @@ async function sync() {
     BOT = data.bot;
     render(data.pet);
     if (initial) {
-      initFriends(); initProgress(); showTab('home');
+      initFriends(); initProgress(); showTab(location.search.includes('map=1')&&pet.expedition?'battle':'home');
       $('app').hidden = false; $('notice').hidden = true;
     }
     if (data.daily) showDaily(data.daily);
@@ -793,6 +794,7 @@ function boot() {
   try { tg.setHeaderColor('#f6f3ff'); tg.setBackgroundColor('#f6f3ff'); } catch (_) {}
   document.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => showTab(t.dataset.tab));
   document.querySelectorAll('[data-group]').forEach(t => t.onclick = () => showTab(activeTab, +t.dataset.group));
+  initWorld();
   $('btnRename').onclick = openRename;
   $('rnCancel').onclick = closeRename;
   $('rnSave').onclick = submitRename;

@@ -8,7 +8,7 @@ adult branch, but never runs away or dies.
 
 # --- stat decay / regen per hour ---
 HUNGER_DECAY_PER_HOUR = 6.0
-HUNGER_DECAY_SLEEP_PER_HOUR = 9.0
+HUNGER_DECAY_SLEEP_PER_HOUR = 2.0
 ENERGY_REGEN_SLEEP_PER_HOUR = 18.0  # 8ч ночи = +144: полное восстановление за ночь
 ENERGY_DECAY_PER_HOUR = 4.0
 HYGIENE_DECAY_PER_HOUR = 4.0
@@ -31,14 +31,14 @@ PLAY_MIN_ENERGY = 10.0
 PET_MOOD_GAIN = 6.0
 PET_COOLDOWN_SECONDS = 60
 CLEAN_COOLDOWN_SECONDS = 300
-CLEAN_COINS = 2
+CLEAN_COINS = 0
 SCAVENGE_SATIETY = 10.0           # /feed with empty inventory and no coins
 SCAVENGE_COOLDOWN_SECONDS = 180   # foraging is limited to once per 3 minutes
 
 # --- economy ---
 START_COINS = 30
 START_APPLES = 3
-SLEEP_COINS_PER_HOUR = 3.0        # pet earns while sleeping
+SLEEP_COINS_PER_HOUR = 0.0        # sleep only restores energy
 DAILY_REWARDS = [                 # цикл 7 дней: награда за первый вход в сутки
     {'coins': 10,      'label': '+10 🪙'},
     {'coins': 20,      'label': '+20 🪙'},
@@ -253,7 +253,7 @@ EXPEDITIONS = {
             {'kind': 'coins', 'n': (15, 25), 'w': 30, 'label': '🪙 +15–25 монет'},
             {'kind': 'gem',   'n': (1, 1),   'w': 20, 'label': '💎 +1 кристалл'},
             {'kind': 'frag',  'id': 'fox',   'w': 12, 'label': '🧩 Осколок: 🦊 Лисёнок'},
-            {'kind': 'gear',  'id': 'amulet_leather', 'w': 3, 'label': '🧵 Кожаный талисман'},
+            {'kind': 'gear',  'id': 'amulet_leather', 'w': 3, 'label': '🎒 Походный рюкзак'},
         ],
     },
     'cave': {
@@ -264,8 +264,8 @@ EXPEDITIONS = {
             {'kind': 'coins', 'n': (25, 40), 'w': 25, 'label': '🪙 +25–40 монет'},
             {'kind': 'gem',   'n': (1, 2),   'w': 18, 'label': '💎 +1–2 кристалла'},
             {'kind': 'frag',  'id': 'panda', 'w': 15, 'label': '🧩 Осколок: 🐼 Панда'},
-            {'kind': 'gear',  'id': 'sword_iron',   'w': 8, 'label': '⚔️ Стальной клинок'},
-            {'kind': 'gear',  'id': 'amulet_iron',  'w': 4, 'label': '🧿 Железный амулет'},
+            {'kind': 'gear',  'id': 'sword_iron',   'w': 8, 'label': '🔭 Подзорная труба'},
+            {'kind': 'gear',  'id': 'amulet_iron',  'w': 4, 'label': '🧣 Тёплый шарф'},
         ],
     },
     'ruins': {
@@ -276,9 +276,9 @@ EXPEDITIONS = {
             {'kind': 'coins', 'n': (40, 70), 'w': 20, 'label': '🪙 +40–70 монет'},
             {'kind': 'gem',   'n': (1, 2),   'w': 20, 'label': '💎 +1–2 кристалла'},
             {'kind': 'frag',  'id': 'snow_leopard', 'w': 15, 'label': '🧩 Осколок: 🐆 Снежный барс'},
-            {'kind': 'gear',  'id': 'sword_flame',   'w': 8, 'label': '🔥 Огненный клинок'},
-            {'kind': 'gear',  'id': 'sword_iron',    'w': 7, 'label': '⚔️ Стальной клинок'},
-            {'kind': 'gear',  'id': 'amulet_crystal', 'w': 5, 'label': '💠 Кристальный амулет'},
+            {'kind': 'gear',  'id': 'sword_flame',   'w': 8, 'label': '🏮 Огненный фонарь'},
+            {'kind': 'gear',  'id': 'sword_iron',    'w': 7, 'label': '🔭 Подзорная труба'},
+            {'kind': 'gear',  'id': 'amulet_crystal', 'w': 5, 'label': '🏕 Полярная палатка'},
         ],
     },
 }
@@ -305,17 +305,17 @@ GEAR_MAX_LEVEL = 3
 GEAR_UP_MULT = 1.5               # стат ×(1 + 0.5*(lvl−1))
 GEAR_DUPE_COINS = 30             # дубликат предмета -> компенсация монетами
 GEAR = {
-    'sword_rusty':    {'slot': 'weapon', 'title': '🗡 Ржавый клинок',   'price': 80,
+    'sword_rusty':    {'slot': 'weapon', 'title': '🧭 Компас',   'price': 80,
                        'atk': 4,  'up_cost': [60, 120]},
-    'sword_iron':     {'slot': 'weapon', 'title': '⚔️ Стальной клинок', 'price': 0, 'drop_only': True,
+    'sword_iron':     {'slot': 'weapon', 'title': '🔭 Подзорная труба', 'price': 0, 'drop_only': True,
                        'atk': 8,  'up_cost': [100, 200]},
-    'sword_flame':    {'slot': 'weapon', 'title': '🔥 Огненный клинок', 'price': 0, 'drop_only': True,
+    'sword_flame':    {'slot': 'weapon', 'title': '🏮 Огненный фонарь', 'price': 0, 'drop_only': True,
                        'atk': 12, 'element': 'fire', 'up_cost': [180, 360]},
-    'amulet_leather': {'slot': 'amulet', 'title': '🧵 Кожаный талисман', 'price': 60,
+    'amulet_leather': {'slot': 'amulet', 'title': '🎒 Походный рюкзак', 'price': 60,
                        'def': 3,  'hp': 10, 'up_cost': [50, 100]},
-    'amulet_iron':    {'slot': 'amulet', 'title': '🧿 Железный амулет', 'price': 0, 'drop_only': True,
+    'amulet_iron':    {'slot': 'amulet', 'title': '🧣 Тёплый шарф', 'price': 0, 'drop_only': True,
                        'def': 6,  'hp': 20, 'mag': 3, 'up_cost': [90, 180]},
-    'amulet_crystal': {'slot': 'amulet', 'title': '💠 Кристальный амулет', 'price': 0, 'drop_only': True,
+    'amulet_crystal': {'slot': 'amulet', 'title': '🏕 Полярная палатка', 'price': 0, 'drop_only': True,
                        'def': 9,  'hp': 35, 'mag': 6, 'up_cost': [160, 320]},
 }
 
@@ -331,3 +331,10 @@ BT_SKILLS = {
                 'mult': 0.6, 'stun': True, 'cd': 4,
                 'desc': 'враг пропускает ход, немного урона'},
 }
+
+for _id, _name, _minutes, _desc in (
+    ('beach','Пляж',20,'Помоги лодочнику у причала'), ('island','Остров',90,'Отыщи бухту пиратов'),
+    ('village','Деревня',15,'Загляни к местному пекарю'), ('meadow','Поляна',30,'Догони воздушного змея'),
+    ('peak','Снежные горы',180,'В гости к великану'), ('grove','Тёмный лес',240,'Узнай тайну туманной тропы')):
+    EXPEDITIONS[_id]=dict(title=_name,sec=_minutes*60,coins=20+_minutes//2,xp=8+_minutes//4,
+                          desc=_desc,drops=EXPEDITIONS['forest']['drops'])

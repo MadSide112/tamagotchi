@@ -129,3 +129,18 @@ class TelegramApi:
             await self.call('deleteMessage', chat_id=chat_id, message_id=message_id)
         except ApiError as err:
             log.warning('deleteMessage failed: %s', err.description)
+
+    async def send_postcard(self, uid, caption, photo):
+        form = aiohttp.FormData()
+        form.add_field('chat_id', str(uid))
+        form.add_field('caption', caption)
+        form.add_field('photo', photo, filename='memory.png', content_type='image/png')
+        async with self._session.post(
+            self._base + '/sendPhoto',
+            data=form,
+            proxy=self._http_proxy or None,
+            timeout=aiohttp.ClientTimeout(total=9),
+        ) as response:
+            result = await response.json(content_type=None)
+            if not result.get('ok'):
+                raise ApiError('Could not deliver photo')

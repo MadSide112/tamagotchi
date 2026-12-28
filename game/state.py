@@ -30,6 +30,8 @@ from game.pets import DEFAULT_SPECIES, is_species
 
 @dataclass
 class PetState:
+    life: Dict = field(default_factory=dict)
+    social: Dict = field(default_factory=dict)
     rev: int = 1            # revision, raised on every change; guards stale widget updates
     name: str = 'Пуся'
     satiety: float = 60.0   # 0..100, 100 = fully fed
@@ -111,6 +113,8 @@ class PetState:
     def to_dict(self) -> dict:
         # Store continuous values without rounding. Even a 30s sync persists a tick.
         return {
+            'life': self.life,
+            'social': self.social,
             'r': self.rev,
             'n': self.name,
             'h': self.satiety,
@@ -200,6 +204,8 @@ class PetState:
         """Full state for the authenticated Mini App API (web UI only)."""
         # Вью боя собирается здесь из таблиц balance (state не может импортировать
         # game.gear — см. circular-import правило; таблицы balance ни от кого не зависят).
+        from game.world import public
+
         bt = self.bt
         battle = None
         if bt:
@@ -228,6 +234,8 @@ class PetState:
             }
         return {
             'rev': self.rev,
+            'life': public(self),
+            'social': self.social,
             'name': self.name,
             'satiety': round(self.satiety),
             'mood': round(self.mood),
@@ -247,7 +255,10 @@ class PetState:
             'worn': self.worn,
             'species': self.species,
             'pets': list(self.pets),
-            'cooldowns': {**self.cooldowns, 'pet': self.last_act if self.last_act_code == 'pet' else 0},
+            'cooldowns': {
+                **self.cooldowns,
+                'pet': self.last_act if self.last_act_code == 'pet' else 0,
+            },
             'xp': self.xp,
             'level': self.lv,
             'xp_need': LEVEL_XP_BASE + LEVEL_XP_STEP * (self.lv - 1),
@@ -275,16 +286,29 @@ class PetState:
             'battle': battle,
             'dungeon_floor': self.df,
             'battle_wins': self.bw,
-            'arena': {'rating': self.ar, 'wins': self.aw, 'losses': self.al,
-                      'fights_today': self.an, 'daily_cap': ARENA_DAILY_CAP},
-            'expedition': ({'id': self.ex['i'],
-                            'title': EXPEDITIONS[self.ex['i']]['title'],
-                            'ends_at': self.ex['s'] + EXPEDITIONS[self.ex['i']]['sec'],
-                            'sec': EXPEDITIONS[self.ex['i']]['sec']}
-                           if self.ex and self.ex.get('i') in EXPEDITIONS else None),
+            'arena': {
+                'rating': self.ar,
+                'wins': self.aw,
+                'losses': self.al,
+                'fights_today': self.an,
+                'daily_cap': ARENA_DAILY_CAP,
+            },
+            'expedition': (
+                {
+                    'id': self.ex['i'],
+                    'title': EXPEDITIONS[self.ex['i']]['title'],
+                    'ends_at': self.ex['s'] + EXPEDITIONS[self.ex['i']]['sec'],
+                    'sec': EXPEDITIONS[self.ex['i']]['sec'],
+                }
+                if self.ex and self.ex.get('i') in EXPEDITIONS
+                else None
+            ),
             'expeditions_done': self.ec,
             'gear': {'owned': list(self.gi), 'levels': dict(self.gl), 'worn': dict(self.gw)},
         }
+
+    def widget_json(self):
+        return json.dumps(self.public_dict(), ensure_ascii=False, separators=(',', ':'))
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, separators=(',', ':'))
@@ -319,7 +343,7 @@ class PetState:
         clean_cd: Dict[str, int] = {}
         for k, ts in cd.items():
             try:
-                clean_cd[str(k)[:16]] = int(ts)
+                clean_cd[str(k)[:32]] = int(ts)
             except (TypeError, ValueError):
                 continue
         pets_raw = d.get('pt') if isinstance(d.get('pt'), list) else []
@@ -441,6 +465,8 @@ class PetState:
                 clean_gw[slot] = gid
 
         return PetState(
+            life=d.get('life') if isinstance(d.get('life'), dict) else {},
+            social=d.get('social') if isinstance(d.get('social'), dict) else {},
             rev=max(1, int_or('r', 1)),
             name=str(d.get('n', 'Пуся'))[:32],
             satiety=num('h', 60.0, 0.0, 100.0),

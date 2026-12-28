@@ -1,6 +1,6 @@
 'use strict';
 var GEAR_MAX_LEVEL = 3;
-var GEAR_ICO = { weapon: '⚔️', amulet: '📿' };
+var GEAR_ICO = { weapon: '🧭', amulet: '🎒' };
 var EXP_ICO = { yard: '🚪', forest: '🌲', cave: '🕳', ruins: '🏛' };
 
 function battleMeta() { return META.battle; }
@@ -52,6 +52,7 @@ function adventureBlock(p) {
   if (p.sick) return 'Сначала вылечи питомца дома';
   if (p.sleeping) return 'Питомец спит';
   if (p.battle) return 'Сначала закончи бой';
+  if (p.life.walk) return 'Идёт совместная прогулка';
   if (p.expedition) return 'Сначала заверши экспедицию';
   return '';
 }
@@ -86,11 +87,11 @@ function renderArena(p) {
   var capOver = (a.fights_today || 0) >= (am.daily_cap || 10);
   var noEnergy = (p.energy || 0) < (am.energy_cost || 10);
   var hint;
-  if (locked) hint = 'Арена с уровня ' + minLv + ' — расти! 🌱';
+  if (locked) hint = 'Турнир с уровня ' + minLv + ' — расти! 🌱';
   else if (adventureBlock(p)) hint = adventureBlock(p);
-  else if (capOver) hint = 'Лимит боёв на сегодня исчерпан — приходи завтра 🌙';
+  else if (capOver) hint = 'Лимит стартов на сегодня исчерпан — приходи завтра 🌙';
   else if (noEnergy) hint = 'Мало энергии ⚡ — отдохни и возвращайся';
-  else hint = 'Бой: −' + (am.energy_cost || 10) + '⚡ · победа: +' +
+  else hint = 'Эстафета, викторина или показ мод · −' + (am.energy_cost || 10) + '⚡ · победа: +' +
     (am.win_coins || 20) + '🪙 / +' + (am.win_xp || 5) + '✨';
   $('arHint').textContent = hint;
   var box = $('arCandidates');
@@ -103,7 +104,7 @@ function renderArena(p) {
     btn.style.display = 'block';
     btn.style.width = '100%';
     btn.style.marginTop = '6px';
-    btn.textContent = '⚔️ vs ' + c.name + ' (ур. ' + (c.lv || 0) + ', ★' + (c.rating || 0) + ')';
+    btn.textContent = 'Состязание с ' + c.name + ' (ур. ' + (c.lv || 0) + ', ★' + (c.rating || 0) + ')';
     btn.disabled = locked || capOver || noEnergy || !!adventureBlock(p);
     btn.onclick = function() { doAction('arena_fight', String(c.user_id)); };
     box.appendChild(btn);
@@ -114,8 +115,11 @@ function renderExpeditions(p) {
   var box = $('expList');
   box.innerHTML = '';
   var act = p.expedition;
+  renderAtlas(p);
+  if (act) box.hidden=true; else box.hidden=false;
   if (!act && adventureBlock(p)) box.textContent = adventureBlock(p);
   (battleMeta().expeditions || []).forEach(function(e) {
+    if(e.id!==selectedRoute) return;
     var row = document.createElement('div');
     row.className = 'gamerow';
     row.innerHTML =
@@ -128,7 +132,9 @@ function renderExpeditions(p) {
     var btn = document.createElement('button');
     btn.className = 'buy';
     btn.textContent = 'Идти';
-    btn.disabled = !!adventureBlock(p);
+    const need=META.world.routes[e.id][6];
+    if (need>p.expeditions_done) btn.textContent='Походы '+p.expeditions_done+'/'+need;
+    btn.disabled = !!adventureBlock(p) || need>p.expeditions_done;
     btn.onclick = function() { doAction('expedition_start', e.id); };
     row.appendChild(btn);
     box.appendChild(row);
@@ -156,7 +162,7 @@ function renderGear(p) {
   var box = $('gearList');
   box.innerHTML = '';
   if (!owned.length) {
-    box.innerHTML = '<div class="muted">Пока ничего нет — купи клинок в лавке ниже или выбей в подземелье ⚔️</div>';
+    box.innerHTML = '<div class="muted">Пока ничего нет — купи компас в лавке ниже или выбей в подземелье ⚔️</div>';
   }
   owned.forEach(function(gid) {
     var g = gearById(gid);
@@ -324,7 +330,7 @@ function stopExpTicker() {
 function updateExpCountdown() {
   var el = $('expLeft');
   if (!el || !pet || !pet.expedition) return;
-  var left = (pet.expedition.ends_at || 0) - Math.floor(Date.now() / 1000);
+  var left = (pet.expedition.ends_at || 0) - nowWorld();
   el.textContent = left > 0 ? ('⏳ ' + humanLeft(left)) : '✅ можно забирать!';
   var btn = $('expCollect');
   if (btn) btn.disabled = left > 0;

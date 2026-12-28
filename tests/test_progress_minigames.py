@@ -211,14 +211,15 @@ class TestPrestige(unittest.TestCase):
         st.cls = 'warrior'
         st.coins = 500
         st.gems = 7
+        st.achv = ['lvl10','lvl30']  # The household already earned both levels.
         st.pets = ['cat']
         species_before = st.species
         st, msg, changed = engine.apply(st, 'prestige', '', T0)
         self.assertTrue(changed)
-        self.assertIn('Зал Славы', msg)
+        self.assertIn('семейном древе', msg)
         self.assertEqual(st.gen, 2)
         self.assertEqual(st.stage, 0)
-        self.assertEqual(st.lv, 1)
+        self.assertEqual(st.lv, MAX_LEVEL)
         self.assertEqual(st.cls, '')
         self.assertEqual(st.hall, [[species_before, 'warrior', 1]])
         # +40💎 за ачивку 'Наставник' (hall1), выданную движком после престижа

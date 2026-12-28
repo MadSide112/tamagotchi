@@ -29,9 +29,10 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from bot.security import validate_init_data
+from game import world
 from game import balance, engine
 from game import progress
-from game.arena import pick_opponents
+from game.arena import pick_opponents, local_guest
 from game.balance import (
     ARENA_CANDIDATES,
     ARENA_DAILY_CAP,
@@ -139,7 +140,16 @@ def build_web_app(app, bot_token: str, webapp_html: str,
     # при медленном туннеле, где передача 40 КБ занимает до десятков секунд.
     # Keep a single gzipped response and invalidate its ETag on any UI change.
     ui_dir = Path(__file__).resolve().parents[1] / 'webapp'
-    for filename in ('style.css', 'art.json', 'app.js', 'games.js', 'battle.js'):
+    for filename in (
+        'style.css',
+        'art.json',
+        'app.js',
+        'games.js',
+        'battle.js',
+        'world.js',
+        'world.css',
+        'pixels.js',
+    ):
         marker = '/* @bundle:%s */' % filename
         if marker in webapp_html:
             webapp_html = webapp_html.replace(marker, (ui_dir / filename).read_text(encoding='utf-8'))
@@ -222,47 +232,58 @@ def build_web_app(app, bot_token: str, webapp_html: str,
             'expeditions': expeditions_meta(),
             'gear': gear_meta(),
             'skills': dict(BT_SKILLS),
-            'arena': {'min_level': ARENA_MIN_LEVEL,
-                      'daily_cap': ARENA_DAILY_CAP,
-                      'energy_cost': int(ARENA_ENERGY_COST),
-                      'win_coins': ARENA_WIN_COINS,
-                      'win_xp': ARENA_WIN_XP,
-                      'candidates': pick_opponents(arena_rows, user_id,
-                                                   state['level'],
-                                                   ARENA_CANDIDATES)},
+            'arena': {
+                'min_level': ARENA_MIN_LEVEL,
+                'daily_cap': ARENA_DAILY_CAP,
+                'energy_cost': int(ARENA_ENERGY_COST),
+                'win_coins': ARENA_WIN_COINS,
+                'win_xp': ARENA_WIN_XP,
+                'candidates': pick_opponents(arena_rows, user_id, state['level'], ARENA_CANDIDATES)
+                or [local_guest(state['level'])],
+            },
             'bt_energy_cost': int(BT_ENERGY_COST),
             'potions_max': BT_POTIONS_PER_BATTLE,
             'daily_coin_cap': BT_DAILY_COIN_CAP,
         }
-        return web.json_response({'pet': state, 'bot': app.bot_username,
-                                  'achv_progress': achv_progress,
-                                  'daily': daily,
-                                  'meta': {'battle': battle_meta,
-                                           'shop': [dict(item, id=key, effects=balance.FOOD_EFFECTS.get(key, {}))
-                                                    for key, item in balance.SHOP.items()],
-                                           'care': care_meta(),
-                                           'frag_need': balance.FRAG_NEED,
-                                           'quest_bonus': balance.QUEST_ALL_BONUS,
-                                           'species': species_meta,
-                                           'cases': cases_ui_meta(),
-                                           'games': games_meta(),
-                                           'energy_cost': int(MG_ENERGY_COST),
-                                           'room': progress.room_meta(),
-                                           'classes': [
-                                               {'id': cid, 'title': c['title'],
-                                                'stat': c['stat'], 'desc': c['desc']}
-                                               for cid, c in CLASSES.items()],
-                                           'quests_pool': [
-                                               {'id': q['id'], 'title': q['title'],
-                                                'reward': q['reward']}
-                                               for q in progress.QUEST_POOL],
-                                           'achv': progress.achv_meta(),
-                                           'friend': [
-                                               {'id': fid, 'title': f['title'],
-                                                'need': f['need']}
-                                               for fid, f in FRIEND_ACC.items()],
-                                           'max_level': MAX_LEVEL,
-                                           'daily_rewards': DAILY_REWARDS}})
+        return web.json_response(
+            {
+                'pet': state,
+                'bot': app.bot_username,
+                'achv_progress': achv_progress,
+                'daily': daily,
+                'meta': {
+                    'battle': battle_meta,
+                    'world': world.META,
+                    'shop': [
+                        dict(item, id=key, effects=balance.FOOD_EFFECTS.get(key, {}))
+                        for key, item in balance.SHOP.items()
+                    ],
+                    'care': care_meta(),
+                    'frag_need': balance.FRAG_NEED,
+                    'quest_bonus': balance.QUEST_ALL_BONUS,
+                    'species': species_meta,
+                    'cases': cases_ui_meta(),
+                    'games': games_meta(),
+                    'energy_cost': int(MG_ENERGY_COST),
+                    'room': progress.room_meta(),
+                    'classes': [
+                        {'id': cid, 'title': c['title'], 'stat': c['stat'], 'desc': c['desc']}
+                        for cid, c in CLASSES.items()
+                    ],
+                    'quests_pool': [
+                        {'id': q['id'], 'title': q['title'], 'reward': q['reward']}
+                        for q in progress.QUEST_POOL
+                    ],
+                    'achv': progress.achv_meta(),
+                    'friend': [
+                        {'id': fid, 'title': f['title'], 'need': f['need']}
+                        for fid, f in FRIEND_ACC.items()
+                    ],
+                    'max_level': MAX_LEVEL,
+                    'daily_rewards': DAILY_REWARDS,
+                },
+            }
+        )
 
     @routes.get('/api/top')
     async def api_top(request: web.Request) -> web.Response:
@@ -286,6 +307,8 @@ def build_web_app(app, bot_token: str, webapp_html: str,
             body = await request.json()
         except Exception:
             return web.json_response({'error': 'bad json'}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({'error': 'bad json'}, status=400)
         user_id = validate_init_data(str(body.get('initData', '')), bot_token)
         if user_id is None:
             log.warning('initData rejected (len=%d)', len(str(body.get('initData', ''))))
@@ -293,9 +316,9 @@ def build_web_app(app, bot_token: str, webapp_html: str,
                                       'hint': 'Открой приложение через бота в Telegram'},
                                      status=401)
         action = str(body.get('action') or 'sync')
-        if action not in engine.ACTIONS:
+        if action not in engine.ACTIONS and action not in ('social', 'postcard'):
             return web.json_response({'error': 'unknown action'}, status=400)
-        arg = str(body.get('arg') or '')[:32]
+        arg = str(body.get('arg') or '')[: 110 if action == 'social' else 32]
         tz = _tz_hours(body.get('tz'))
         state, message, daily = await app.web_action(user_id, action, arg, tz_offset=tz)
         if state is None:
@@ -311,6 +334,8 @@ def build_web_app(app, bot_token: str, webapp_html: str,
     @web.middleware
     async def assets_cache(request: web.Request, handler):
         response = await handler(request)
+        if request.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'private, no-store'
         if request.path.startswith('/assets/'):
             # ассеты неизменяемы: имена файлов фиксированы
             response.headers['Cache-Control'] = 'public, max-age=604800, immutable'
