@@ -5,14 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="icon" href="data:,">
-<title>🐣 Питомец</title>
+<title>Питомец</title>
 <style>/* @bundle:style.css */
 /* @bundle:world.css */</style>
 </head>
 <body>
-<div id="notice" role="status">Загружаем комнату…</div>
+<div id="notice" role="status"><div class="loading" aria-hidden="true"><div></div><div></div><div></div></div>Загружаем комнату…</div>
 <div id="app" hidden>
 <header>
+  <h1 class="sr" id="screenTitle">Дом</h1>
   <button id="avatar" aria-label="Мои питомцы"><img id="portrait" alt=""></button>
   <div class="who">
     <button id="btnRename" aria-label="Переименовать"><span id="petName"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 16 4 20 8 8 20 3 21Z M13 7 17 11"/></svg></button>
@@ -29,13 +30,13 @@
       <button id="eggBox" class="egg" hidden aria-label="Вылупить питомца"><img data-icon="egg" alt=""></button>
       <button id="petWrap" class="petwrap" hidden aria-label="Погладить питомца"><img class="petbase" id="petBase" alt=""><span id="accLayer"></span></button>
       <div class="roomitems" id="roomItems"></div>
-      <button id="quickQuest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 14 11 17 16 11"/></svg><span id="questCount"></span></button>
+      <button id="quickQuest" aria-label="Желания на сегодня"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 14 11 17 16 11"/></svg><span id="questCount"></span></button>
       <button id="touch" aria-label="Погладить"><img data-icon="heart" alt=""><span></span></button>
       <div class="zzz" id="zzz">z z z</div>
       <div class="bubble" id="bubble" role="status"></div>
     </div>
-    <div id="shortcuts" class="strip"></div><div class="meters"><div>Сытость<strong id="vSat"></strong><div><i></i></div></div><div>Радость<strong id="vMood"></strong><div><i></i></div></div><div>Энергия<strong id="vEn"></strong><div><i></i></div></div><div>Чистота<strong id="vHyg"></strong><div><i></i></div></div></div>
-    <div id="hint"></div>
+    <div id="shortcuts" class="strip"></div><div class="meters" aria-label="Самочувствие"><div>Сытость<strong id="vSat"></strong><div><i></i></div></div><div>Радость<strong id="vMood"></strong><div><i></i></div></div><div>Энергия<strong id="vEn"></strong><div><i></i></div></div><div>Чистота<strong id="vHyg"></strong><div><i></i></div></div></div>
+    <button id="hint"></button>
     <div class="actions"><button id="btnFeed" class="act"><img data-icon="apple" alt=""><span><b>Покормить</b><small id="subFeed"></small></span></button>
 <button id="btnClean" class="act"><img data-icon="wash" alt=""><span><b>Помыть</b><small id="subClean"></small></span></button>
 <button id="btnPlay" class="act"><img data-icon="yarn" alt=""><span><b>Поиграть</b><small id="subPlay"></small></span></button>
@@ -43,12 +44,12 @@
     <div id="headline"></div><div id="updates"></div>
   </section>
   <section class="view" id="view-games">
-    <div class="segments"><button data-group="0">Мини-игры</button><button data-group="1">Задания</button></div>
+    <h2 class="sectionTitle">Игры</h2>
+    <div class="segments"><button data-group="0">Мини-игры</button><button data-group="1">Желания</button></div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🎮 Мини-игры</h2>
-        <div class="muted">Выбирай игру. Энергия списывается за засчитанный раунд.</div>
-        <div id="gameList" style="margin-top:10px"></div>
+        <div id="roundCost" class="muted"></div>
+        <div id="gameList"></div>
         <div class="caps" id="mgCaps"></div>
       </div>
     </div>
@@ -57,25 +58,26 @@
         <h2>Желания на сегодня</h2>
         <div id="questList"></div>
         <button class="copybtn" id="questClaim" disabled>Забрать награду</button>
-        <div class="muted" style="margin-top:6px">За каждое желание монеты начисляются сразу. За три можно получить бонус до полуночи по UTC.</div>
+        <div class="muted">Монеты начисляются сразу. Бонус за три желания можно забрать до 00:00 UTC.</div>
       </div>
     </div>
   </section>
   <section class="view" id="view-shop">
+    <h2 class="sectionTitle">Лавка</h2>
     <div class="segments"><button data-group="0">Товары</button><button data-group="1">Комната</button><button data-group="2">Сундуки</button><button data-group="3">Питомцы</button></div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🎒 Инвентарь</h2>
+        <h2>Инвентарь</h2>
         <div class="invline" id="invLine">пусто</div>
       </div>
       <div class="card">
-        <h2>🛒 Магазин · <span id="shopCoins">0</span>🪙</h2>
+        <h2>Еда и наряды</h2>
         <div id="shopList"></div>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🛋 Комната</h2>
+        <h2>Комната</h2>
         <div class="muted">Улучшения действуют сразу для всех питомцев.</div>
         <div id="roomList"></div>
         <button class="copybtn" id="treeBtn" hidden>🌳 Дерево копит монеты…</button>
@@ -83,78 +85,79 @@
     </div>
     <div class="group" hidden>
       <div class="card">
-        <h2>📦 Сундуки · <span id="chestsCoins">0</span>🪙 · <span id="chestsGems">0</span>💎</h2>
-        <div class="muted">Питомцы, монеты, еда, наряды и осколки. Что выпадет — решает сервер.</div>
-        <div id="chestsList" style="margin-top:10px"></div>
+
+        <div class="muted">В каждом сундуке один случайный подарок.</div>
+        <div id="chestsList"></div>
       </div>
       <div class="card">
-        <h2>🧩 Осколки питомцев</h2>
+        <h2>Осколки питомцев</h2>
         <div class="muted" id="fragsHint">Осколки 🧩 выпадают из 💎 Мифического сундука.</div>
-        <div id="fragsList" style="margin-top:6px"></div>
+        <div id="fragsList"></div>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🐾 Мои питомцы</h2>
-        <div class="muted">Походы открывают новых питомцев гарантированно. Есть и другие способы — сундуки, осколки и промокоды. При смене облика прогресс сохраняется.</div>
+        <h2>Мои питомцы</h2>
+        <div class="muted">Новых питомцев можно найти в походах и сундуках. При смене питомца прогресс сохранится.</div>
         <div class="petgrid" id="petGrid"></div>
       </div>
     </div>
   </section>
   <section class="view" id="view-battle">
-    <div class="segments"><button data-group="0">Карта</button><button data-group="1">Бои</button><button data-group="2">Турнир</button><button data-group="3">Снаряжение</button></div>
+    <h2 class="sectionTitle">Приключения</h2>
+    <div class="segments"><button data-group="0">Карта</button><button data-group="1">Бои</button><button data-group="2">Фестиваль</button><button data-group="3">Снаряжение</button></div>
     <div class="group" hidden>
       <div class="card">
-        <h2>Карта приключений</h2>
         <div id="atlas"></div><div id="encounter"></div>
-        <div id="expActive" hidden style="margin-top:10px">
+        <div id="expActive" hidden>
           <div class="qrow">
             <div class="qt"><span id="expActiveTitle">—</span><span class="qr" id="expLeft">—</span></div>
           </div>
-          <button class="copybtn" id="expCollect" style="margin-top:8px">Собрать</button>
+          <button class="copybtn" id="expCollect">Собрать</button>
         </div>
         <div id="expList"></div>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🕳 Подземелье</h2>
+        <h2>Подземелье</h2>
         <div class="strow"><span>Глубина</span><span class="v" id="dnFloor">—</span></div>
         <div class="strow"><span>Побед в боях</span><span class="v" id="dnWins">—</span></div>
-        <div class="muted" id="dnHint" style="margin-top:6px"></div>
-        <button class="copybtn" id="dnBtn" style="margin-top:10px">⚔️ В бой</button>
+        <div class="muted" id="dnHint"></div>
+        <button class="copybtn" id="dnBtn">В бой</button>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
         <h2>Фестиваль питомцев</h2>
         <div style="text-align:center;margin:2px 0 8px">
-          <span style="font-size:26px;font-weight:700;color:var(--coral)">★ <span id="arRating">0</span></span>
+          <span style="font-size:26px;font-weight:600;color:var(--ink)">Рейтинг <span id="arRating">0</span></span>
         </div>
         <div class="strow"><span>Победы / поражения</span><span class="v" id="arWL">—</span></div>
         <div class="strow"><span>Старты сегодня</span><span class="v" id="arFights">—</span></div>
-        <div class="muted" id="arHint" style="margin-top:6px"></div>
-        <div id="arCandidates" style="margin-top:8px"></div>
-        <h2 style="margin-top:12px">🏆 Топ-10 фестиваля</h2>
+        <div class="muted" id="arHint"></div>
+        <div id="arCandidates"></div>
+        <h2>Топ-10 фестиваля</h2>
         <div id="arenaTopList" class="muted">Загрузка…</div>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🎒 В дорогу · <span id="gearCoins">0</span>🪙</h2>
+        <h2>В дорогу</h2>
         <div class="muted" id="gearWorn"></div>
-        <p class="muted">Прибор помогает найти ещё один материал в походе, а дорожные вещи возвращают 5 энергии.</p>
-        <div id="gearList" style="margin-top:6px"></div>
-        <div class="muted" style="margin-top:10px"><b>🛒 Лавка снаряжения</b></div>
+        <p class="muted">Прибор даёт дополнительный материал в походе. Дорожные вещи возвращают 5 энергии.</p>
+        <div id="gearList"></div>
+        <div class="muted"><b>Лавка снаряжения</b></div>
         <div id="gearShopList"></div>
       </div>
     </div>
   </section>
   <section class="view" id="view-stats">
+    <h2 class="sectionTitle">Профиль</h2>
     <div class="segments"><button data-group="0">Прогресс</button><button data-group="1">Достижения</button><button data-group="2">Друзья</button></div>
     <div class="group" hidden>
       <div class="card">
-        <div id="identity"></div><h2>📈 Прогресс</h2>
+        <div id="identity"></div>
         <div class="strow"><span>Имя</span><span class="v" id="stName">—</span></div>
         <div class="strow"><span>Стадия</span><span class="v" id="stStage">—</span></div>
         <div class="strow"><span>Уровень</span><span class="v" id="prLevel">—</span></div>
@@ -174,47 +177,44 @@
         <h2>Семейное древо</h2>
         <div id="hallList"></div>
         <button class="copybtn" id="prestigeBtn" disabled>Семейное древо</button>
-        <div class="muted" style="margin-top:6px">На 30 уровне взрослый питомец может стать наставником. В доме появится новое яйцо. Уровень, коллекции и воспоминания сохранятся.</div>
+        <div class="muted">На 30 уровне взрослый питомец может стать наставником. В доме появится новое яйцо. Уровень, коллекции и воспоминания сохранятся.</div>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
-        <h2>🏅 Достижения</h2>
         <div id="achvList"></div>
       </div>
     </div>
     <div class="group" hidden>
       <div class="card">
         <div id="neighbors"></div><h2>Пригласить соседа</h2>
-        <div class="muted">Введи код друга из раздела «Приглашай друзей». После подтверждения можно ходить в гости, обмениваться вещами и завести общего малыша.</div>
+        <div class="muted">После подтверждения вы сможете ходить в гости, обмениваться вещами и заботиться об общем малыше.</div>
         <div class="promorow">
-          <input id="visitInput" placeholder="ID или ref_…" maxlength="20" autocomplete="off">
+          <label for="visitInput">Код друга</label><input id="visitInput" placeholder="ref_123456" maxlength="20" autocomplete="off">
           <button id="visitBtn">Позвать</button>
         </div>
-        <div class="qrow" style="margin-top:10px">
-          <div class="qt"><span>💍 Кольцо дружбы · очков: <span id="friendPts">0</span></span></div>
+        <div class="qrow">
+          <div class="qt"><span>Кольцо дружбы</span></div>
           <div class="qbar"><div class="qfill" id="friendBar" style="width:0%"></div></div>
           <div class="qmeta" id="friendLabel">0/10</div>
         </div>
       </div>
       <div class="card">
-        <h2>🎁 Приглашай друзей</h2>
-        <div class="muted">Твой реферальный код:</div>
+        <h2>Твой код</h2>
         <div class="refcode" id="refCode">ref_…</div>
-        <div class="muted">Друг вводит твой код боту — вы оба получаете <b>+50🪙</b>.</div>
-        <button class="copybtn" id="copyBtn">📋 Скопировать ссылку-приглашение</button>
+        <div class="muted">Когда друг введёт код в чате с ботом, вы оба получите по 50 монет.</div>
+        <button class="copybtn" id="copyBtn">Скопировать приглашение</button>
         <div class="linkbox" id="refLink"></div>
       </div>
       <div class="card">
-        <h2>🎟 Промокод</h2>
-        <div class="muted">Введи промокод — получишь монеты, питомца или бустер XP. У временных кодов есть срок действия и лимит активаций.</div>
+        <h2><label for="promoInput">Промокод</label></h2>
         <div class="promorow">
-          <input id="promoInput" placeholder="КОД" maxlength="24" autocomplete="off">
-          <button id="promoBtn">Активировать</button>
+          <input id="promoInput" maxlength="24" autocomplete="off">
+          <button id="promoBtn">Применить</button>
         </div>
       </div>
       <div class="card">
-        <h2>🏆 Топ попечителей</h2>
+        <h2>Рейтинг заботы</h2>
         <div id="topList" class="muted">Загрузка…</div>
       </div>
     </div>
@@ -229,11 +229,15 @@
 <button class="tab" data-tab="shop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8H20L21 21H3Z M8 10V6A4 4 0 0 1 16 6V10"/></svg>Лавка</button>
 <button class="tab" data-tab="battle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2A10 10 0 1 1 11.99 2 M17 7 14 14 7 17 10 10Z"/></svg>Карта</button>
 <button class="tab" data-tab="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8A5 5 0 1 1 17 8 5 5 0 1 1 7 8 M3 21Q4 15 12 15T21 21"/></svg>Профиль</button></nav>
-<dialog id="sheet" aria-labelledby="sheetTitle"><h2 id="sheetTitle"></h2><div id="choices"></div><button id="cancel">Отмена</button></dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <div class="sheetHead"><button id="prevChoice" aria-label="Назад" hidden>‹</button><h2 id="sheetTitle"></h2><button id="cancel" aria-label="Закрыть">×</button></div>
+  <div id="choices"></div>
+  <button id="decline">Отмена</button>
+</dialog>
   <!-- fullscreen game overlay -->
-  <div id="gameOverlay">
+  <div id="gameOverlay" role="dialog" aria-modal="true" aria-labelledby="gTitle">
     <div class="ghud">
-      <button class="gclose" id="gClose">✕</button>
+      <button class="gclose" id="gClose" aria-label="Закрыть">×</button>
       <div class="gtitle" id="gTitle">—</div>
       <div class="gscorechip" id="gScore">0</div>
       <div class="gtimechip" id="gTime">—</div>
@@ -242,7 +246,7 @@
       <canvas id="gCanvas"></canvas>
       <div class="gresult" id="gResult" hidden>
         <div class="rtitle">Раунд завершён</div>
-        <div class="rmsg" id="gMsg"></div>
+        <div class="rmsg" id="gMsg" role="status"></div>
         <button class="copybtn" id="gOkBtn">Закрыть</button>
       </div>
     </div>
@@ -250,12 +254,12 @@
   </div>
 
   <!-- fullscreen battle overlay -->
-  <div id="battleOverlay">
+  <div id="battleOverlay" role="dialog" aria-modal="true" aria-labelledby="bTitle">
     <div class="ghud">
-      <button class="gclose" id="bClose">✕</button>
-      <div class="gtitle" id="bTitle">⚔️ Бой</div>
+      <button class="gclose" id="bClose" aria-label="Закрыть">×</button>
+      <div class="gtitle" id="bTitle">Бой</div>
       <div class="gscorechip" id="bTurn">—</div>
-      <div class="gtimechip" id="bPotChip">🧪 ×0</div>
+      <div class="gtimechip" id="bPotChip">×0</div>
     </div>
     <div class="bboard">
       <div class="bvs" id="bVs">—</div>
@@ -268,44 +272,44 @@
         <div class="qbar"><div class="qfill" id="bMyBar" style="width:0%"></div></div>
       </div>
       <div class="bacts">
-        <button class="buy" id="bAtk">⚔️ Атака</button>
-        <button class="buy" id="bSkill">✨ Умение</button>
-        <button class="buy" id="bDef">🛡 Защита</button>
-        <button class="buy" id="bPot">🧪 Зелье</button>
+        <button class="buy" id="bAtk">Атака</button>
+        <button class="buy" id="bSkill">Умение</button>
+        <button class="buy" id="bDef">Защита</button>
+        <button class="buy" id="bPot">Зелье</button>
       </div>
-      <button class="copybtn" id="bFlee">🐾 Убежать</button>
+      <button class="copybtn" id="bFlee">Убежать</button>
       <button class="copybtn" id="bDone" hidden>Закрыть</button>
-      <div class="blog" id="bLog"></div>
+      <div class="blog" id="bLog" role="log"></div>
     </div>
-    <div class="ghint" id="bHint">⚔️ атака · 🛡 защита снижает урон · 🧪 зелье лечит</div>
+    <div class="ghint" id="bHint">Защита снижает урон. Зелье восстанавливает здоровье.</div>
   </div>
 
   <!-- rename modal -->
-  <div id="renameModal">
+  <dialog id="renameModal" aria-labelledby="rnTitle">
     <div class="rnbox">
-      <div class="rntitle">Как зовут питомца?</div>
-      <input class="rninput" id="rnInput" maxlength="15" placeholder="до 15 символов" autocomplete="off">
-      <div class="rnerr" id="rnErr" hidden>Максимальная длина имени - 15 символов.</div>
+      <h2 id="rnTitle"><label for="rnInput">Имя питомца</label></h2>
+      <input class="rninput" id="rnInput" maxlength="15" aria-describedby="rnErr" autocomplete="off">
+      <div class="rnerr" id="rnErr" >До 15 символов</div>
       <div class="rnrow">
         <button id="rnCancel" type="button">Отмена</button>
         <button id="rnSave" type="button" class="primary">Сохранить</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <div class="toast" id="toast" role="status"></div>
+  <div class="toast" id="toast"><span id="toastText" role="status"></span><button aria-label="Закрыть сообщение" id="hideToast">×</button></div>
 
   <!-- daily reward popup -->
-  <div id="dailyModal">
+  <dialog id="dailyModal" aria-labelledby="rewardTitle">
     <div class="dnbox">
-      <div class="dntitle">Награда уже начислена</div>
-      <div class="dnstreak" id="dailyStreak">🔥 Дней подряд · 1 · день 1 из 7</div>
+      <h2 id="rewardTitle">Награда за вход</h2>
+      <div id="giftToday"></div><div id="dailyStreak"></div>
       <div id="dailyGrid"></div>
       <div class="dnrow">
-        <button id="dailyClaim" type="button">Понятно</button>
+        <button id="dailyClaim" type="button">Продолжить</button>
       </div>
     </div>
-  </div>
+  </dialog>
 </div>
 
 <script>

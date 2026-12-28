@@ -1,57 +1,3 @@
-.strip,
-.lifeTitle,
-.lifeRow,
-.entry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.strip {
-  margin: 10px 0;
-  justify-content: space-between;
-}
-.strip button,
-.short {
-  flex: 1;
-  font-size: 12px;
-  border-radius: 13px;
-  background: #fff;
-  min-height: 44px;
-  padding: 6px 3px;
-  box-shadow: 0 2px #e6def5;
-  position: relative;
-}
-.strip .picked {
-  background: #7046c2;
-  color: white;
-}
-.strip .short {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-}
-.strip .short img {
-  margin: 0;
-}
-.short img {
-  width: 24px;
-  height: 24px;
-  vertical-align: middle;
-  margin-right: 4px;
-}
-.dot:after {
-  content: '';
-  position: absolute;
-  top: 1px;
-  right: 2px;
-  width: 8px;
-  height: 8px;
-  background: #fd697e;
-  border: 2px solid white;
-  border-radius: 50%;
-}
 #atmos,
 #objects,
 .objects,
@@ -164,137 +110,74 @@
   top: -5%;
   width: 22%;
 }
-#weather {
-  position: absolute;
-  z-index: 3;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 11px;
-  background: #fffbf0ee;
-  border-radius: 12px;
-  min-height: 35px;
-  padding: 5px 9px;
-  white-space: nowrap;
-}
-.lead {
-  margin-top: 15px;
-  margin-bottom: -7px;
-  background: #fff5d7;
-}
-.lead img,
-.story > img {
-  width: 38px;
-}
-.lifeTitle h2 {
-  font-size: 22px;
-  letter-spacing: -0.6px;
-}
-.lifeTitle button {
-  background: white;
-  font-size: 27px;
-  border-radius: 14px;
-  width: 42px;
-  height: 42px;
+.lifeRow .desc {
+  min-width: 64px;
 }
 .lifeRow {
   padding: 12px 0;
-  border-bottom: 1px solid #eee9f6;
-  font-size: 14px;
-  gap: 5px;
+}
+.lifeRow .detail {
+  font-size: 13px;
+}
+.lifeRow:has(.chipBtn + .chipBtn) {
   flex-wrap: wrap;
 }
-.lifeRow .desc {
-  flex: 1;
-  min-width: 84px;
-  overflow-wrap: anywhere;
-}
-.lifeRow img {
-  width: 34px;
-}
-.lifeCard h3 {
-  margin: 16px 0 4px;
-  font-size: 14px;
-}
-.detail,
-.clock,
-.entry time {
-  display: block;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #6b5b83;
-  overflow-wrap: anywhere;
-}
-.detail {
-  margin: 5px 0;
-}
-.lifeCard h2 {
-  overflow-wrap: anywhere;
-}
 .clock {
-  font-weight: 700;
-  color: #6e43bf;
-  margin: 8px 0;
-}
-.chipBtn {
-  border-radius: 12px;
-  color: #6736af;
-  background: #eee6ff;
-  font-size: 13px;
-  padding: 10px;
-  margin: 4px 4px 4px 0;
-  min-height: 40px;
-}
-.chipBtn.chosen,
-.story .chipBtn {
-  background: #7547bc;
-  color: #fff;
-}
-.story {
-  background: #fff6d9;
+  display: block;
+  font-size: 15px;
+  color: var(--accent);
+  font-weight: 600;
+  margin-block: 8px;
 }
 .story > img {
   float: right;
-  margin: 0 5px;
+  width: 56px;
+  margin: 0 0 8px 12px;
 }
-.story .detail {
-  color: #543f47;
+.story .detail:first-of-type {
+  font-size: 16px;
+  color: var(--ink);
+  min-height: 40px;
 }
-.entry {
-  padding: 10px 0;
-  border-bottom: 1px solid #eee9f6;
-  font-size: 14px;
-  gap: 12px;
-  overflow-wrap: anywhere;
+.story .chipBtn {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  margin: 4px 0;
+  min-height: 48px;
+}
+.story .detail:last-child {
+  font-size: 13px;
+  margin-top: 8px;
 }
 .entry time {
-  flex: 0 0 44px;
-  font-size: 11px;
-}
-.roomGrid,
-.photos {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin: 12px 0;
+  flex: 0 0 64px;
+  font-size: 13px;
 }
 .roomGrid button {
-  background: #f5f1ff;
+  background: var(--quiet);
+  border-radius: 12px;
+  padding: 16px 12px;
   text-align: left;
-  padding: 12px;
-  font-size: 13px;
+  font-size: 14px;
+  gap: 12px;
 }
 .roomGrid .locked:after {
-  content: ' +';
-  color: #7248ba;
+  content: '+';
+  margin-left: auto;
+  font-size: 18px;
+  color: var(--accent);
 }
 .photo {
-  padding: 9px;
-  background: white;
-  box-shadow: var(--shadow);
-  border-radius: 16px;
-  overflow-wrap: anywhere;
+  text-align: left;
+  align-self: start;
+  font-size: 14px;
+}
+.photo .detail {
   font-size: 13px;
+}
+.photo img {
+  object-fit: contain;
 }
 .polaroid,
 .miniRoom {
@@ -341,16 +224,16 @@
   width: 36px;
   height: 36px;
   transform: translate(-50%, -50%);
-  border: 2px dashed #8050d5;
-  color: #7547bc;
+  border: 2px dashed var(--accent);
+  color: var(--accent);
   font-size: 20px;
 }
 .landscape,
 #atlas {
   overflow: hidden;
   position: relative;
-  border-radius: 15px;
-  margin: 14px 0;
+  border-radius: 12px;
+  margin: 16px 0;
 }
 .landscape canvas,
 #atlas canvas {
@@ -380,26 +263,28 @@
 .pin {
   position: absolute;
   transform: translate(-50%, -50%);
-  border-radius: 10px;
-  background: #fff9e9;
-  color: #4c3653;
-  padding: 7px 6px;
-  font-size: 11px;
-  box-shadow: 0 3px #74485c88;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 8px;
+  font-size: 12px;
+  box-shadow: 0 1px 4px #1f251e38;
   white-space: nowrap;
 }
 .pin.locked {
-  background: #535471;
+  background: #39443f;
   color: white;
 }
-.pin.locked:before {
-  content: '• ';
+.pin svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  margin-right: 2px;
 }
 .pin.current {
-  background: #7547bc;
+  background: var(--accent);
   color: white;
   outline: 2px solid white;
-  opacity: 1;
 }
 .pin:after {
   content: '';
@@ -407,40 +292,41 @@
   left: 50%;
   top: 100%;
   border: 4px solid transparent;
-  border-top-color: #fff;
+  border-top-color: var(--panel);
   transform: translateX(-50%);
 }
 #neighbors {
-  padding-bottom: 15px;
+  margin-bottom: 24px;
 }
 #identity {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
-.qrow[onclick] {
-  cursor: pointer;
+#neighbors > .lifeRow,
+#identity .lifeRow {
+  border-bottom: 0;
+}
+#lifeBody > .card > .chipBtn:last-child {
+  margin-right: 0;
+}
+.lifeCard > .detail + .detail {
+  margin-top: 12px;
+}
+.lifeCard .landscape,
+.miniRoom {
+  margin: 16px 0;
+}
+#encounter .detail {
+  margin-bottom: 8px;
 }
 @media (max-width: 385px) {
-  .strip button {
-    font-size: 11px;
-  }
-  .short img {
-    display: block;
-    margin: auto;
-  }
-  .roomGrid .short {
-    text-align: center;
-  }
   .pin {
-    font-size: 10px;
-    padding: 7px 4px;
+    font-size: 11px;
+    padding: 8px 5px;
   }
-  #weather {
-    font-size: 10px;
-    max-width: 41%;
-    white-space: normal;
-  }
-  .strip {
-    gap: 4px;
+  .roomGrid button {
+    gap: 8px;
+    font-size: 13px;
+    padding: 12px 8px;
   }
 }
 #atmos {

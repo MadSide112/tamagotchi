@@ -159,7 +159,7 @@ function renderWorld(p) {
     z = $('atmos');
   clockOffset = w.now - Date.now() / 1000;
   for (const id of ['weather', 'shortcuts', 'headline']) $(id).hidden = !p.stage;
-  $('weather').textContent = (sky.sky || 'Ясно') + ' · ' + (sky.season || 'Сегодня');
+  $('weather').textContent = sky.sky || 'Погода';
   tint(z, w.theme);
   if (p.stage && (sky.night || p.sleeping)) $('scene').src = art('night.png');
   const dusk = [6, 7, 18, 19].includes(sky.hour);
@@ -210,26 +210,13 @@ function renderWorld(p) {
       const b = btn(lead, event, () => openLife('journal'), false, 'news lead');
       b.prepend(tile(w.story?.[0] === 'frog' ? 'frog' : 'book'));
     }
-    if (!p.sick && !p.sleeping && p.satiety >= 35 && p.energy >= 10 && p.hygiene >= 40 && p.mood >= 50) {
-      $('hint').textContent = w.mess
-        ? 'Ой… Поможешь убрать осколки?'
-        : w.fear === sky.sky
-          ? 'Мне страшно. Обнимешь?'
-          : w.story
-            ? 'У меня новости! Загляни в дневник'
-            : w.traits.includes('food')
-              ? 'Хочется вкусненького…'
-              : w.traits.includes('explore')
-                ? 'Пойдём на прогулку?'
-                : 'Рад тебя видеть!';
-    }
   }
   const identity = $('identity');
   identity.replaceChildren();
   if (p.stage) {
     const r = row(
       identity,
-      w.traits.map((k) => wd().traits[k]).join(' · '),
+      w.traits.map((k) => wd().traits[k]).join(', '),
       'Привязанность ' + w.bond + '/100',
       'friends',
     );
@@ -244,7 +231,10 @@ function drawPage() {
   $('lifeBody').replaceChildren();
   $('lifeTitle').textContent = lifePages[page];
   for (const k of groups.find((g) => g.includes(page)) || ['rooms', page])
-    btn(tabs, lifePages[k], () => openLife(k), false, k === page ? 'picked' : '');
+    btn(tabs, lifePages[k], () => openLife(k), false, k === page ? 'picked' : '').setAttribute(
+      'aria-pressed',
+      String(k === page),
+    );
   const w = pet.life,
     m = wd(),
     now = nowWorld();
@@ -255,7 +245,7 @@ function drawPage() {
   if (m.rooms[page] && !w.rooms.includes(page)) {
     const cost = (w.rooms.length - 2) * 20;
     const b = card('Расширить дом', 'После покупки комната останется у всех поколений.');
-    btn(b, 'Открыть · ' + cost + ' 🪙', start('expand', page), pet.coins < cost);
+    btn(b, 'Открыть за ' + cost + ' 🪙', start('expand', page), pet.coins < cost);
     return;
   }
   if (page === 'journal') {
@@ -285,6 +275,7 @@ function drawPage() {
       );
       elem(r, 'span', '', msg);
     }
+    limitList(b, '.entry');
   } else if (page === 'album') {
     const grid = elem($('lifeBody'), 'div', 'photos');
     for (const shot of w.album) {
@@ -303,21 +294,22 @@ function drawPage() {
       elem(b, 'b', '', shot[1]);
       copyLine(b, new Date(shot[0] * 1000).toLocaleDateString('ru-RU'));
     }
+    limitList(grid, '.photo');
   } else if (page === 'traits') {
-    const b = card(pet.name, w.traits.map((t) => m.traits[t]).join(' · '));
-    row(b, 'Дружба · ' + w.bond + '/100', 'Больше времени вместе, больше привязанности', 'friends');
-    row(b, 'Люблю · ' + m.items[w.like], 'Не очень · ' + m.items[w.dislike]);
-    row(b, 'Любимая игрушка · ' + m.decor[w.toy][0], 'Боюсь · ' + w.fear, w.toy);
+    const b = card(pet.name, w.traits.map((t) => m.traits[t]).join(', '));
+    row(b, 'Привязанность ' + w.bond + '/100', '', 'friends');
+    row(b, 'Люблю ' + m.items[w.like], 'Не люблю ' + m.items[w.dislike]);
+    row(b, 'Любимая игрушка. ' + m.decor[w.toy][0], 'Страх. ' + w.fear, w.toy);
     row(b, m.coats[w.coat], ['Однотонный', 'Веснушки', 'Ромб', 'Пятнышки'][w.pattern]);
     const f = card(
       m.forms[w.form] || 'Кем я вырасту?',
       'С трёх дней можно выбрать форму. На седьмой день привычки определят её сами.',
     );
     const tips = {
-      trail: 'Походы и новые места · +1 предмет в пути',
-      hearth: 'Кормление и ласка · +5 радости за объятия',
-      hunter: 'Игры и рыбки · вернёт 3 энергии за раунд',
-      comet: '5 мест, руна и звёздная пыль · находит звёзды на улице',
+      trail: 'Походы помогают находить ещё один предмет.',
+      hearth: 'Кормление и ласка дают бонус. Объятия приносят ещё 5 радости.',
+      hunter: 'Игры и рыбалка возвращают 3 энергии за раунд.',
+      comet: 'Посети 5 мест, найди руну и звёздную пыль. Сможешь находить звёзды во дворе.',
     };
     for (const [id, name] of Object.entries(m.forms)) {
       const r = row(f, name, tips[id], formIcon(id));
@@ -330,9 +322,14 @@ function drawPage() {
         pet.stage < 2 || score < need || w.form === id || (w.form && id !== 'comet'),
       );
     }
-    const s = card('Привычки', 'Начало сна по местному времени. Через 8 часов проснусь сам.');
+    const s = card('Режим сна', 'Выбери местное время отбоя. Сон длится 8 часов.');
     for (const k of ['21', '23', '1', 'off'])
-      btn(s, k === 'off' ? 'Вручную' : k + ':00', start('schedule', k), k === (w.bedtime || '23'));
+      btn(
+        s,
+        k === 'off' ? 'Вручную' : k + ':00',
+        start('schedule', k),
+        k === (w.bedtime || '23'),
+      ).setAttribute('aria-pressed', String(k === (w.bedtime || '23')));
     const n = card(
       'Весточки из похода',
       'Одно сообщение в личный чат при развилке. Можно отключить в любой момент.',
@@ -347,32 +344,33 @@ function drawPage() {
       [pet.name, pet.species, pet.gen, w.form, w.coat],
       ...w.family,
     ]) {
-      const r = row(b, name, 'Поколение ' + gen + ' · ' + (m.forms[form] || m.coats[coat]));
+      const r = row(b, name, 'Поколение ' + gen + ', ' + (m.forms[form] || m.coats[coat]));
       const i = new Image();
       i.src = art(speciesMeta(id).img);
       i.style.filter = coatFilter(coat);
       r.prepend(i);
     }
+    limitList(b, '.lifeRow');
     btn(b, 'Условия нового поколения', () => showTab('stats'));
   } else if (page === 'weather') {
     const c = w.climate || {},
       b = card(
-        (c.season || 'Сегодня') + ' · ' + (c.sky || 'Ясно'),
+        (c.season || 'Сегодня') + ', ' + (c.sky || 'Ясно').toLowerCase(),
         c.festival || 'За окном погода меняется каждые три часа.',
       );
     scene(b, 'yard');
-    copyLine(b, 'Во время дождя ищи грибы, ночью — светлячков. Зимой попадаются льдинки.');
+    copyLine(b, 'В дождь можно найти грибы, ночью светлячков, а зимой льдинки.');
     if (c.season === 'Зима')
       btn(
         b,
-        'Слепить снеговика · 1 льдинка',
+        'Слепить снеговика за льдинку',
         start('snowman'),
         !pet.inv.ice || w.snowman === new Date().getUTCFullYear(),
       );
-    if (c.trader) copyLine(b, 'Торговец во дворе! Сегодня угощает мёдом.');
+    if (c.trader) copyLine(b, 'Торговец во дворе угощает мёдом.');
     if (w.forage + 3600 > now) until(b, w.forage + 3600);
     else btn(b, 'Поискать сокровища', start('explore'));
-    copyLine(b, 'Видели вместе · ' + (w.trophies.join(', ') || 'пока ничего'));
+    copyLine(b, 'Уже видели ' + (w.trophies.join(', ') || 'пока ничего'));
   } else if (page === 'neighbor' || page === 'shared') socialPage();
   else homePage(w, m, now);
 }
@@ -394,17 +392,13 @@ async function viewPhoto(shot) {
     ],
   ];
   const idx = pet.life.album.indexOf(shot);
-  if (idx >= 0)
-    actions.unshift(['В чат с ботом', 'Отправить мне', start('postcard', idx + ':' + shot[0])]);
+  if (idx >= 0) actions.unshift(['Отправить в чат с ботом', '', start('postcard', idx + ':' + shot[0])]);
   if (navigator.canShare?.({ files: [file] }))
-    actions.unshift([
-      'Поделиться',
-      'Выбери Telegram',
-      () => navigator.share({ files: [file] }).catch(() => {}),
-    ]);
+    actions.unshift(['Поделиться', '', () => navigator.share({ files: [file] }).catch(() => {})]);
   choose('Воспоминание', actions);
   const im = new Image();
   im.src = cv.toDataURL();
+  im.alt = shot[1];
   im.className = 'previewImage';
   $('choices').prepend(im);
 }
@@ -430,7 +424,7 @@ function homePage(w, m, now) {
       'Мои комнаты',
       w.rooms.length === 8
         ? 'Все комнаты открыты'
-        : w.rooms.length + ' из 8 · следующее расширение ' + 20 * (w.rooms.length - 2) + ' 🪙',
+        : w.rooms.length + ' из 8. Новая комната стоит ' + 20 * (w.rooms.length - 2) + ' 🪙',
     );
     const grid = elem(b, 'div', 'roomGrid');
     const icons = {
@@ -460,7 +454,10 @@ function homePage(w, m, now) {
       for (const [key, arr] of Object.entries(m.palettes)) {
         elem(box, 'h3', '', { wall: 'Обои', floor: 'Пол', light: 'Освещение' }[key]);
         arr.forEach((name, i) =>
-          btn(box, name, start('decorate', key + ':' + i), (w.theme[key] || 0) === i),
+          btn(box, name, start('decorate', key + ':' + i), (w.theme[key] || 0) === i).setAttribute(
+            'aria-pressed',
+            String((w.theme[key] || 0) === i),
+          ),
         );
       }
       return;
@@ -478,10 +475,11 @@ function homePage(w, m, now) {
           Object.values(w.layout).includes(String(i)),
           'spot',
         );
+        p.setAttribute('aria-label', 'Место ' + (i + 1));
         p.style.left = x + '%';
         p.style.top = y + '%';
       });
-      copyLine(box, 'Ставим · ' + m.decor[placing][0]);
+      copyLine(box, 'Выбрано ' + m.decor[placing][0]);
       btn(box, 'Отмена', () => {
         placing = '';
         drawPage();
@@ -495,7 +493,7 @@ function homePage(w, m, now) {
         btn(r, 'Поставить', () => {
           placing = id;
           drawPage();
-          window.scrollTo(0, 0);
+          $('app').scrollTop = 0;
         });
         if (on) btn(r, 'Убрать', start('place', id + ':off'));
       } else btn(r, price + ' 🪙', start('furnish', id), pet.coins < price);
@@ -566,7 +564,7 @@ function homePage(w, m, now) {
           );
       btn(b, 'За продуктами', () => openLife('storage'));
     }
-    const recipes = card('Книга рецептов · ' + w.recipes.length + '/' + Object.keys(m.recipes).length);
+    const recipes = card('Рецепты ' + w.recipes.length + '/' + Object.keys(m.recipes).length);
     for (const [key, name] of Object.entries(m.recipes)) {
       const known = w.recipes.includes(key),
         pair = key.split('+');
@@ -587,7 +585,7 @@ function homePage(w, m, now) {
     const book = page === 'collection';
     const b = card(
       book
-        ? 'Находки · ' +
+        ? 'Находки ' +
             Object.keys(m.items).filter((k) => w.seen.includes(k)).length +
             '/' +
             Object.keys(m.items).length
@@ -597,7 +595,7 @@ function homePage(w, m, now) {
     for (const [k, name] of Object.entries(m.items)) {
       const seen = w.seen.includes(k) || pet.inv[k];
       if (!book && !pet.inv[k] && !m.market[k]) continue;
-      const r = row(b, !seen && book ? '???' : name, book ? '' : 'В запасе · ' + (pet.inv[k] || 0), k);
+      const r = row(b, !seen && book ? '???' : name, book ? '' : 'В запасе ' + (pet.inv[k] || 0), k);
       if (book && !seen) r.firstChild.style.filter = 'brightness(0) opacity(.18)';
       if (book) {
         const route = Object.keys(m.routes).find((id) => m.routes[id][2] === k);
@@ -610,18 +608,19 @@ function homePage(w, m, now) {
               : 'Предстоит открыть',
         );
       } else if (m.market[k])
-        btn(r, '+1 · ' + m.market[k] + ' 🪙', start('market', k), pet.coins < m.market[k]);
+        btn(r, 'Купить за ' + m.market[k] + ' 🪙', start('market', k), pet.coins < m.market[k]);
     }
+    limitList(b, '.lifeRow');
   } else if (page === 'workshop') {
     const b = card('Собери своими лапами', 'На каждый предмет понадобится два материала.');
     scene(b, page);
     for (const [id, [name, price, item]] of Object.entries(m.decor)) {
-      const r = row(b, name, m.items[item] + ' · ' + (pet.inv[item] || 0) + '/2', id);
+      const r = row(b, name, m.items[item] + ' ' + (pet.inv[item] || 0) + '/2', id);
       btn(r, w.decor[id] ? 'Есть' : 'Создать', start('craft', id), w.decor[id] || !(pet.inv[item] >= 2));
     }
     btn(b, 'К расстановке', () => openLife('decor'));
   } else {
-    const b = card(m.rooms[page]);
+    const b = card('');
     const picture = scene(b, page);
     if (page === 'pond') {
       w.fish.forEach((name, i) => {
@@ -632,7 +631,7 @@ function homePage(w, m, now) {
         f.style.filter = 'hue-rotate(' + i * 65 + 'deg)';
         picture.append(f);
       });
-      copyLine(b, 'Улов · ' + w.fish.length + '/5. Выиграй хотя бы один заброс в рыбалке.');
+      copyLine(b, 'Улов ' + w.fish.length + '/5. Выиграй хотя бы один заброс в рыбалке.');
       for (const fish of m.fish) row(b, w.fish.includes(fish) ? fish : '???');
       btn(b, 'На рыбалку', () => showTab('games'));
     } else {
@@ -684,26 +683,38 @@ function renderAtlas(p) {
     );
     point.style.left = x + '%';
     point.style.top = y + '%';
+    point.setAttribute('aria-pressed', String(k === route));
+    if (p.expeditions_done < need) {
+      const lock = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      lock.setAttribute('viewBox', '0 0 24 24');
+      lock.setAttribute('aria-hidden', 'true');
+      lock.innerHTML =
+        '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>';
+      point.prepend(lock);
+      point.setAttribute('aria-label', places[k] + ', нужно походов ' + need);
+    }
     point.classList.toggle('current', k === route);
     point.classList.toggle('locked', p.expeditions_done < need);
   }
   const item = wd().routes[route][2];
   const [question, a, b] = trip?.prompt || wd().routes[route].slice(3, 6);
-  if (trip?.weather) copyLine(story, places[route] + ' · ' + trip.weather);
+  if (trip?.weather) copyLine(story, places[route] + ', ' + trip.weather);
   if (!p.expedition) {
-    copyLine(story, 'Находка · ' + wd().items[item] + ' · походов сюда ' + (w.raids[route] || 0));
+    const line = elem(story, 'div', 'strow');
+    elem(line, 'span', '', wd().items[item]);
+    elem(line, 'span', 'v', w.raids[route] ? 'Походов сюда ' + w.raids[route] : 'Здесь ещё не были');
     return;
   }
   if (!trip) return;
   if (trip.done) copyLine(story, 'Питомец вернулся. Новая запись уже в дневнике.');
-  else if (trip.pick != null) copyLine(story, 'Выбор сделан · ' + [a, b][trip.pick]);
+  else if (trip.pick != null) copyLine(story, 'Выбрано. ' + [a, b][trip.pick]);
   else if (trip.decision > nowWorld()) {
     copyLine(story, 'До развилки');
     until(story, trip.decision);
   } else {
     elem(story, 'b', '', question);
-    btn(story, a + ' · ×2', start('decide', trip.start + ':0'));
-    btn(story, b + ' · ✦', start('decide', trip.start + ':1'));
+    btn(story, a + ' (×2)', start('decide', trip.start + ':0'));
+    btn(story, b + ' (пыль)', start('decide', trip.start + ':1'));
     copyLine(story, 'Двойная находка или находка и звёздная пыль. Если занят, я решу сам.');
   }
 }
@@ -715,7 +726,7 @@ function renderNeighbors(p) {
     s = p.social;
   root.replaceChildren();
   elem(root, 'h2', '', 'Поселение');
-  if (s.home) btn(root, 'Общий дом · ' + s.home.name, () => openLife('shared'));
+  if (s.home) btn(root, 'Общий дом с питомцем ' + s.home.name, () => openLife('shared'));
   const kinds = {
     friend: 'Давай дружить',
     pair: 'Давай заведём общего малыша',
@@ -726,14 +737,14 @@ function renderNeighbors(p) {
     const box = card(req.name, kinds[req.kind], root);
     if (req.kind === 'trade') {
       const [a, b] = req.offer.split(':');
-      copyLine(box, 'Получишь ' + wd().items[a] + ' · отдашь ' + wd().items[b]);
+      copyLine(box, 'Получишь ' + wd().items[a] + ', отдашь ' + wd().items[b]);
     }
     btn(box, 'Принять', social('accept', key, req.nonce));
     btn(box, 'Отклонить', social('decline', key, req.nonce));
     if (req.kind === 'friend') btn(box, 'Блокировать', social('block', key, req.nonce));
   }
   for (const [key, req] of Object.entries(s.sent || {})) {
-    const r = row(root, req.name, 'Отправлено · ' + kinds[req.kind]);
+    const r = row(root, req.name, 'Отправлено. ' + kinds[req.kind]);
     btn(r, 'Отозвать', social('cancel', key, req.nonce));
   }
   if (!Object.keys(s.friends || {}).length)
@@ -761,7 +772,7 @@ function socialPage() {
       btn(card('Выбери соседа'), 'К друзьям', () => showTab('stats', 2));
       return;
     }
-    const b = card(f.name, 'В гостях · очко дружбы раз в 20 часов');
+    const b = card(f.name, 'Визит даёт очко дружбы раз в 20 часов.');
     preview(b, f, f.species, f.coat);
     btn(b, 'Гулять вместе', social('walk', id));
     btn(b, 'Совместное фото', () =>
@@ -785,8 +796,11 @@ function socialPage() {
           'Что подарить?',
           available.map((k) => [
             m.items[k] || m.decor[k][0],
-            'Передать другу',
-            () => choose('Отправить подарок?', [['Подарить', f.name, social('gift', id, k)]]),
+            '',
+            () =>
+              choose('Отправить подарок?', [
+                ['Подарить', (m.items[k] || m.decor[k][0]) + ' → ' + f.name, social('gift', id, k)],
+              ]),
           ]),
         ),
       !available.length,
@@ -795,7 +809,7 @@ function socialPage() {
       btn(b, 'Поделиться рецептом', () =>
         choose(
           'В книгу друга',
-          pet.life.recipes.map((k) => [m.recipes[k], 'Отправить ' + f.name, social('recipe', id, k)]),
+          pet.life.recipes.map((k) => [m.recipes[k], 'Получатель — ' + f.name, social('recipe', id, k)]),
         ),
       );
     btn(
@@ -812,7 +826,7 @@ function socialPage() {
                 'Что хочешь взамен?',
                 Object.keys(m.items)
                   .filter((t) => t !== k)
-                  .map((t) => [m.items[t], 'Предложить', social('trade', id, k + ':' + t)]),
+                  .map((t) => [m.items[t], 'Отдашь ' + m.items[k], social('trade', id, k + ':' + t)]),
               ),
           ]),
         ),
@@ -830,13 +844,13 @@ function socialPage() {
   if (!h) {
     const b = card('Общий дом', 'Открой комнату соседа и предложи завести общего питомца.');
     btn(b, 'К друзьям', () => showTab('stats', 2));
-    if (s.archive) copyLine(b, 'Воспоминание · ' + s.archive.name + ' · поколение ' + s.archive.gen);
+    if (s.archive) copyLine(b, 'Воспоминание о ' + s.archive.name + ', поколение ' + s.archive.gen);
     return;
   }
   const run = (cmd, data) => social(cmd, h.partner, data);
   const b = card(
     h.name,
-    'Вместе с ' + s.friends[h.partner].name + ' · уровень ' + h.level + ' · поколение ' + h.gen,
+    'Вместе с ' + s.friends[h.partner].name + ', уровень ' + h.level + ', поколение ' + h.gen,
   );
   preview(b, { layout: Object.fromEntries(h.decor.map((x, i) => [x, i])) }, h.species, 0);
   const dt = Math.max(0, nowWorld() - h.at) / 3600;
@@ -844,7 +858,7 @@ function socialPage() {
     b,
     'Сытость ' +
       Math.max(0, Math.round(h.food - 3 * dt)) +
-      '% · Радость ' +
+      '%, радость ' +
       Math.max(0, Math.round(h.mood - 2 * dt)) +
       '%',
     'Один уход в минуту от каждого. Пять действий дают уровень.',
@@ -854,29 +868,44 @@ function socialPage() {
   const input = (box, cmd, hint, max) => {
     const r = elem(box, 'div', 'promorow'),
       text = elem(r, 'input');
-    text.placeholder = hint;
+    text.id = 'shared-' + cmd;
+    const label = elem(r, 'label', '', hint);
+    label.htmlFor = text.id;
+    r.prepend(label);
     text.maxLength = max;
-    btn(r, 'Готово', () => {
-      if (text.value.trim()) run(cmd, text.value.trim())();
-    });
+    const send = btn(
+      r,
+      cmd === 'name' ? 'Сменить' : 'Оставить',
+      () => {
+        if (text.value.trim()) {
+          text.blur();
+          run(cmd, text.value.trim())();
+        }
+      },
+      true,
+    );
+    text.oninput = () => (send.disabled = !text.value.trim());
+    text.onkeydown = (e) => {
+      if (e.key === 'Enter') send.click();
+    };
   };
   input(b, 'name', 'Новое имя', 15);
   const fridge = card('На холодильнике');
-  input(fridge, 'note', 'Оставить записку', 80);
+  input(fridge, 'note', 'Записка', 80);
   h.notes.forEach((t) => copyLine(fridge, t));
   const bank = card(
-    'Общая копилка · ' + h.bank + ' 🪙',
+    'В копилке ' + h.bank + ' 🪙',
     'Взнос из личного кошелька. Вместе можно купить до шести предметов.',
   );
   btn(bank, 'Внести 10 🪙', run('save'), pet.coins < 10);
   for (const [k, [name, cost]] of Object.entries(m.decor))
     if (!h.decor.includes(k) && h.decor.length < 6)
-      btn(bank, name + ' · ' + cost, run('buy', k), h.bank < cost);
+      btn(bank, name + ' за ' + cost, run('buy', k), h.bank < cost);
   const diary = card('Семейные дела', h.tree.join(' → '));
   h.log.forEach((t) => copyLine(diary, t));
   btn(
     diary,
-    'Новое поколение · ур. 5',
+    'Новое поколение с уровня 5',
     () => choose('Начать новое поколение?', [['Начать', 'Дом и копилка сохранятся', run('egg')]]),
     h.level < 5,
   );
