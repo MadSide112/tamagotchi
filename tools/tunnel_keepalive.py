@@ -7,7 +7,7 @@ The bot (main.py) reads data/tunnel_url and refreshes the menu button.
 localhost.run sometimes drops the port forwarding server-side while the
 SSH transport stays connected (ssh never exits, tunnel returns 502
 "no tunnel"). Client keepalives can't see that, so this keeper actively
-probes the public URL: two consecutive failures while the local web
+probes the public URL: three consecutive failures while the local web
 server is healthy => the ssh session is killed and a fresh tunnel is
 opened (new URL gets picked up by main.py's menu-button watcher).
 """
@@ -21,7 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL_FILE = ROOT / 'data' / 'tunnel_url'
 WEB_PORT = 8321
 PROBE_INTERVAL = 10      # seconds between public-URL probes
-PROBE_FAILS_ALLOWED = 1  # consecutive failures before killing the session
+PROBE_FAILS_ALLOWED = 3  # consecutive failures before killing the session
 URL_TIMEOUT = 45         # seconds to wait for localhost.run to issue a URL
 
 SSH_ARGS = [

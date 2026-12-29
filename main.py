@@ -38,25 +38,31 @@ def read_tunnel_url(root: pathlib.Path) -> str:
 
 
 async def refresh_menu_button(api: TelegramApi, root: pathlib.Path,
-                              app: App, interval: int = 10) -> None:
+                              app: App, interval: int = 3) -> None:
     """Watch data/tunnel_url (maintained by tools/tunnel_keepalive.py) and
     keep the bot's default menu button pointing at the live Mini App URL."""
     last = ''
     while True:
         url = read_tunnel_url(root)
-        if url:
-            full = url + '/app'
+        if not url:
+            app.web_app_url = ''
+            last = ''
+        else:
+            full = url.rstrip('/') + '/app'
             if full != last:
                 try:
-                    await api.set_chat_menu_button({
+                    await asyncio.wait_for(api.set_chat_menu_button({
                         'type': 'web_app', 'text': MENU_BUTTON_TEXT,
                         'web_app': {'url': full},
-                    })
+                    }), timeout=12)
                     app.web_app_url = full
                     last = full
                     logging.info('menu button -> %s', full)
                 except ApiError as err:
                     logging.warning('setChatMenuButton failed: %s', err.description)
+                except Exception as err:
+                    # Retry network errors without losing the URL watcher.
+                    logging.warning('menu update failed (%s), retrying', type(err).__name__)
         await asyncio.sleep(interval)
 
 
